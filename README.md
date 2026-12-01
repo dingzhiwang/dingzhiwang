@@ -1,67 +1,62 @@
-<div align="center">
-  <img
-    src="https://readme-typing-svg.herokuapp.com?font=Cascadia+Code&weight=700&size=22&duration=3500&pause=1200&color=0078D7&center=true&vCenter=true&width=680&height=48&lines=Hi%2C+I%27m+dingzhiwang.;AI+Agent+%C3%97+Full-Stack+Engineer;Building+with+Go%2C+React+%26+TypeScript"
-    alt="Hi, I'm dingzhiwang — AI Agent × Full-Stack Engineer"
-  />
+# Looplane Studio
 
-  <p>
-    👋 <strong>Building at the intersection of AI Agents, back-end engineering, and full-stack products.</strong>
-  </p>
+用一句话生成小应用，在同一工作台里试用、追改、恢复版本，并将应用和当前记录导出为一个可以独立打开的 HTML 文件。工作台使用中文界面，访客无需注册。
 
-  <p>
-    M.Eng. in Electronic Information from Harbin Engineering University 
-  </p>
+## 三分钟试用
 
-  <p>
-    <code>💼  <a href="https://github.com/bytedance"><strong>@ByteDance</strong></a> · Global E-Commerce</code>
-    <code>📍 Shanghai, China</code>
-  </p>
-</div>
+1. 首次打开会看到「你想创建什么应用？」。输入 **做一个阅读书单** 并提交。也可以先点一个示例，把需求填入输入框，编辑后再提交。
+2. 生成的「周末书架」含三本示例书。在预览中添加一本自己的书，把状态改为「读完」。在构建对话中发送 **改名为「雨天书房」，改成深色模式**，新版本会保留刚录入的书和阅读状态。
+3. 点击「新建项目」回到需求输入页。发送 **创建「釉料样本库」，字段有釉名、温度、烧成日期**。在生成的表单中添加一条记录，例如釉名「天青釉」、温度「1250」和一次烧成日期。
+4. 发送 **新增字段 备注**，打开已有记录并填写备注。选中 v1，点击「恢复版本」，表单回到最初的三列，本次恢复另存为新版本。再恢复带备注的版本，先前的备注值仍可读取。
+5. 点「源码」查看完整 HTML，或点「导出 HTML」并打开下载的文件。文件含导出当时的记录，可以离开工作台继续录入。用工作台的项目选择器可切回书架。
 
-<table>
-<tr>
-<td valign="top" width="52%">
+也可创建任务看板或费用台账。试试 **做一个任务看板，改名为「发布计划」**，再输入 **状态改为 草稿、评审、上线**。更换项目可以切回之前的工作。
 
-#### 💼 Work Experience
+## 本地启动
 
-**ByteDance** — `Global E-Commerce · Platform Governance`  
-`2024.07 – Present`
+需要 Node.js 20 或更新版本，无需安装第三方依赖。
 
-#### 🌱 Internship Experience
+```sh
+npm start
+```
 
-**Alibaba · Fliggy** — `Front-End Engineering Intern`
+打开终端打印的本地地址。只使用前端也可执行 `python3 -m http.server 8000 --directory dist`，或把整个 `dist/` 放到支持 ES modules 的静态主机上。
 
-</td>
-<td valign="top" width="48%">
+```sh
+npm test
+```
 
-#### 🧠 Engineering Focus
+## 一次生成怎样成为可用版本
 
-- 🤖 **AI Agents** — agent workflows, tool integration, tracing & observability
-- ⚙️ **Back-End** — Go services, APIs, risk-control business logic
-- 🧩 **Full-Stack** — React, TypeScript, model-driven UI and SDKs
-- 🛡️ **Trust & Safety** — identity verification and account security
+工作台保留项目对话、每次的应用描述和按应用类型保存的数据。规划器把输入转成一份有类型的应用描述，编译器据此产生完整 HTML、样式和脚本。生成结果先在独立的受限 iframe 中运行；工作台等到该次运行的就绪消息，才提交版本并切换预览。失败会显示原因，保留上一次可运行版本。
 
-#### 📌 Currently Exploring
+- **新建与追改**。三种内置应用支持标题、主题、搜索、统计与分组。自定义档案可从字段列表生成表单和记录表，最多支持八个字段，类型为文本、数字和日期。
+- **规划路径**。明确的字段指令由字段编排器处理。配置本机 Ollama 时，其他需求可交给该模型规划。静态版可使用浏览器中已就绪且支持当前语言的原生模型，也可用随包的规则和中英文本分类器处理三类内置应用。每版显示实际使用的引擎。要在静态版稳定生成自定义档案，可以在需求里列出字段名。
+- **版本与数据**。恢复操作追加新版本，保留历史。业务数据独立于版式。自定义字段使用稳定标识，把某个字段从表单移除后再恢复，其旧值仍可读取。
+- **隔离与导出**。预览只有脚本权限。宿主按消息来源和渲染标识接收数据。生成页面只执行编译器内置代码，导出文件不依赖 CDN。工作台和导出文件的持久化分别使用所在浏览器允许的本地存储。
+- **边界**。当前生成器可创建书单、任务看板、费用台账和自定义数据表。登录、支付、多人实时协作等需求超出当前编译范围。每个应用数据集最多保存 500 条记录。工作台与导出文件各自维护记录，跨设备同步需另行实现。清除站点数据会删除该浏览器保存的项目。
 
-- Building practical **AI Agent applications**
-- Reliable **Go + React** full-stack architecture
-- Developer tooling and open-source agent frameworks
+## 可选本机模型
 
-</td>
-</tr>
-</table>
+电脑已运行 Ollama 且已安装支持结构化输出的模型时，可以设置 `LOOPLANE_OLLAMA_MODEL` 为本机实际模型名，再执行 `npm start`。本机服务将规划请求交给环回地址上的 Ollama，模型可根据需求自行设计字段。公开静态版本使用浏览器端路径。运行时与本机模型的 HTTP 契约有自动化测试。
 
-#### 🛠 Tech Stack
+## 代码导航
 
-<p>
-  <img src="https://img.shields.io/badge/Go-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go" />
-  <img src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
-  <img src="https://img.shields.io/badge/JavaScript-F7DF1E?style=flat-square&logo=javascript&logoColor=black" alt="JavaScript" />
-  <img src="https://img.shields.io/badge/React-20232A?style=flat-square&logo=react&logoColor=61DAFB" alt="React" />
-  <img src="https://img.shields.io/badge/SQL-4479A1?style=flat-square&logo=postgresql&logoColor=white" alt="SQL" />
-  <img src="https://img.shields.io/badge/Git-F05032?style=flat-square&logo=git&logoColor=white" alt="Git" />
-</p>
+| 文件 | 职责 |
+| --- | --- |
+| `dist/studio.mjs` | 项目、数据与版本，编译验证，预览及导出 |
+| `dist/planner.mjs`、`dist/intent-model.mjs` | 受约束的指令解析、意图分类和设备模型适配 |
+| `dist/custom.mjs` | 自定义字段语法、类型与稳定标识 |
+| `dist/compiler.mjs`、`dist/custom-view.mjs` | 输出四类应用的可独立运行文档 |
+| `server.mjs`、`dist/model-client.mjs` | 可选本机模型接口及浏览器适配 |
+| `tests/` | 训练语料外的固定用例、生成页面运行时和服务边界回归 |
 
-<div align="center">
-  <sub>Learning in public · Building useful things · Always iterating</sub>
-</div>
+下一步优先增加字段重命名与类型迁移，再增加更多应用组件。两者都应先明确旧记录如何保留，以便继续支持无损追改。
+
+## 浏览器回归
+
+`tools/browser-smoke.mjs` 操作真实 Chromium，验证桌面和手机的新访客能直接输入需求、快捷示例能填充输入框、提交后出现第一版预览。后续还覆盖添加和编辑记录、版本恢复、新项目返回需求页、跨项目隔离、缩小预览、HTML 下载和导出文件再次打开。运行此附加检查时，在本地安装 Playwright 和 Chromium，再在启动工作台后执行 `node tools/browser-smoke.mjs`。`LOOPLANE_BASE_URL` 可指定其他待验地址。测试采用新的浏览器上下文，截图与下载写入系统临时目录。
+
+在内置书架里也可以发送 **新增字段 评分**。工作台会把书名、作者和阅读状态复制到可扩展的档案表，原版书架和新版档案都可以从历史中找回。
+
+也可把整个工作台打包为可双击运行的单文件：`node tools/pack-offline.mjs Looplane.html`。该模式适用于支持 ES module import maps 的现代浏览器。

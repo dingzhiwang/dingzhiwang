@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#151c19">
+  <meta name="description" content="Looplane 应用生成器。描述需求，生成可直接试用的网页应用，并在对话中持续修改。">
+  <title>Looplane 应用生成器</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./studio.css">
+</head>
+<body class="is-start">
+  <header class="topbar">
+    <div class="brand" aria-label="Looplane 应用生成器">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span>Looplane</span><span class="brand-type">应用生成器</span>
+    </div>
+    <span class="breadcrumb-divider" aria-hidden="true">/</span>
+    <h1 id="project-name">新项目</h1>
+    <div class="project-tools">
+      <label for="project-select" class="projects-label">项目</label>
+      <label class="select-wrap project-picker">
+        <span class="icon i-folder" aria-hidden="true"></span>
+        <span class="sr-only">切换项目</span>
+        <select id="project-select" aria-label="切换项目"><option>新项目</option></select>
+      </label>
+      <button type="button" id="new-project" class="button outlined" title="新建项目" aria-label="新建项目"><span class="icon i-plus" aria-hidden="true"></span><span class="new-label">新建项目</span><span class="new-short">新建</span></button>
+    </div>
+  </header>
+  <nav class="mobile-nav" aria-label="工作区">
+    <button type="button" id="mobile-chat">构建对话</button>
+    <button type="button" id="mobile-preview">应用预览</button>
+  </nav>
+  <main class="workbench">
+    <section id="chat-pane" class="chat-pane" aria-label="构建应用">
+      <header class="chat-header">
+        <div class="pane-heading">
+          <span class="agent-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+          <h2 id="chat-heading">构建对话</h2>
+        </div>
+        <span id="engine" class="engine">本地引擎</span>
+      </header>
+      <div id="messages" class="messages" role="log" aria-label="项目对话" aria-live="polite" aria-relevant="additions text"></div>
+      <div class="composer-dock">
+        <header id="start-intro" class="start-only">
+          <h1>你想创建什么应用？</h1>
+          <p>用自己的话描述需求，生成可直接试用、继续修改的网页应用。</p>
+        </header>
+        <div id="suggestions" class="suggestions" aria-label="建议指令"></div>
+        <form id="composer" class="composer">
+          <label class="sr-only" for="prompt">应用生成或修改需求</label>
+          <textarea id="prompt" rows="2" placeholder="描述应用的用途、需要记录的信息，或你想修改的地方…" maxlength="3000" required></textarea>
+          <div class="composer-bar">
+            <span class="shortcut-hint"><kbd>⌘ / Ctrl</kbd> + <kbd>Enter</kbd></span>
+            <button type="submit" id="send" class="button send-button"><span class="in-studio">发送</span><span class="start-only">生成应用</span></button>
+          </div>
+        </form>
+        <section id="start-examples" class="start-only" aria-labelledby="examples-title">
+          <h2 id="examples-title">试试这些需求</h2>
+          <div class="example-grid">
+            <button type="button" class="start-example" data-start-prompt="做一个任务看板，改名为「发布计划」，开启搜索和统计">
+              <span class="example-symbol example-board" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="example-text"><strong>任务看板</strong><span>按阶段跟踪发布任务</span></span>
+            </button>
+            <button type="button" class="start-example" data-start-prompt="做一个费用台账，改名为「旅行账本」，开启搜索和统计">
+              <span class="example-symbol example-ledger" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="example-text"><strong>旅行账本</strong><span>记录开销，汇总支出</span></span>
+            </button>
+            <button type="button" class="start-example" data-start-prompt="创建「器材清单」，字段有器材名称、数量、购买日期">
+              <span class="example-symbol example-records" aria-hidden="true"><i></i></span>
+              <span class="example-text"><strong>器材清单</strong><span>自定义名称、数量和日期</span></span>
+            </button>
+          </div>
+        </section>
+      </div>
+    </section>
+    <section id="preview-pane" class="preview-pane" aria-label="生成结果">
+      <header class="preview-toolbar">
+        <div class="tabs" role="tablist" aria-label="结果视图">
+          <button type="button" id="preview-tab" role="tab" aria-selected="true" aria-controls="canvas"><span class="icon i-window" aria-hidden="true"></span>预览</button>
+          <button type="button" id="code-tab" role="tab" aria-selected="false" aria-controls="source"><span class="icon i-code" aria-hidden="true"></span>源码</button>
+        </div>
+        <div class="preview-actions">
+          <button type="button" id="viewport" class="button quiet" aria-label="切换预览宽度" title="切换桌面或手机预览"><span class="icon i-device" aria-hidden="true"></span><span>设备</span></button>
+          <span class="toolbar-rule" aria-hidden="true"></span>
+          <button type="button" id="export" class="button outlined" aria-label="导出 HTML 文件"><span class="icon i-download" aria-hidden="true"></span><span>导出 HTML</span></button>
+        </div>
+      </header>
+      <div class="stage">
+        <div id="canvas" class="canvas">
+          <iframe id="frame" title="生成应用的交互预览" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+          <pre id="source" aria-label="生成的 HTML 源代码" tabindex="0" hidden></pre>
+          <div id="empty" class="empty-state" hidden>
+            <span class="empty-mark" aria-hidden="true"></span>
+            <h2>从一句需求开始</h2>
+            <p>在构建对话中描述应用，生成后即可在这里试用。</p>
+          </div>
+        </div>
+      </div>
+      <footer class="preview-footer">
+        <div id="status" role="status" aria-live="polite">就绪</div>
+        <div class="history-tools">
+          <label class="select-wrap version-picker"><span class="icon i-history" aria-hidden="true"></span><span class="sr-only">选择版本</span><select id="versions" aria-label="选择版本"><option>版本 1</option></select></label>
+          <button type="button" id="restore" class="restore-button">恢复版本</button>
+        </div>
+      </footer>
+    </section>
+  </main>
+  <script type="module" src="./studio.mjs"></script>
+</body>
+</html>
