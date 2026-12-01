@@ -1,19 +1,62 @@
-// Optional numeric acceptance cases from the visitor. Preserve output precision so the
-// displayed values are checked exactly. Plain-language requests still get a startup check.
+// Preserve the author's displayed precision. Numeric acceptance is opt-in via an
+// explicit check or an example with ordered numeric inputs and labeled outputs.
+const numberToken = String.raw`[+-]?\d{1,16}(?:\.\d{1,10})?`;
+const validNumber = new RegExp('^' + numberToken + '$');
+const separator = String.raw`\s*[、，,]\s*`;
+const money = '(' + numberToken + ')' + String.raw`\s*(?:元)?`;
+const examplePattern = new RegExp(
+  String.raw`(?:例如|比如)\s*[：:]?\s*` + money + separator +
+  '(' + numberToken + ')' + String.raw`\s*(?:[%％])?` + separator +
+  String.raw`(\d{1,16})\s*(?:人|位)?\s*[、，,：:]\s*` +
+  String.raw`(?:应(?:该)?显示|显示|结果为)?\s*[：:]?\s*[「『“"]?\s*人均(?:金额)?\s*(?:为|[：:])?\s*` + money +
+  '(?:' + separator + String.raw`全桌合计\s*(?:为|[：:])?\s*` + money + ')?' +
+  String.raw`\s*[」』”"]?\s*$`, 'u'
+);
+
+function explicitCase(raw){
+  const sides=raw.trim().split(/→|=>|->/u);
+  const values=side=>side.trim().split(/[,，、\s]+/u).filter(Boolean);
+  const inputs=values(sides[0]),expected=values(sides[1]||'');
+  if(sides.length!==2 || !inputs.length || inputs.length>6 || !expected.length || expected.length>6 ||
+     ![...inputs,...expected].every(n=>validNumber.test(n)))
+    throw new Error('验算示例格式为「验算：90,20,3 → 36.00」，两侧各支持 1–6 个数值。');
+  return {inputs,expected};
+}
+
 export function readAcceptanceCases(prompt){
-  const checks=[];
-  for(const line of prompt.split(/[\n；;]/u)){
+  const explicit=[],examples=[];
+  for(const line of prompt.split(/[\n；;。！!？?]|\.(?=\s|$)/u)){
     const marker=/(?:验算|\bcheck)\s*[：:]/iu.exec(line);
-    if(!marker)continue;
-    const raw=line.slice(marker.index+marker[0].length).trim().replace(/[。.！!]$/u,'');
-    const sides=raw.split(/→|=>|->/u);
-    const values=side=>side.trim().split(/[,，、\s]+/u).filter(Boolean);
-    const inputs=values(sides[0]),expected=values(sides[1] || '');
-    if(sides.length!==2 || !inputs.length || inputs.length>6 || !expected.length || expected.length>6 ||
-      ![...inputs,...expected].every(n=>/^[+-]?\d{1,16}(?:\.\d{1,10})?$/.test(n)))
-      throw new Error('验算示例格式为「验算：90,20,3 → 36.00」，两侧各支持 1–6 个数值。');
+    if(marker){explicit.push(explicitCase(line.slice(marker.index+marker[0].length)));continue;}
+    const match=examplePattern.exec(line);
+    if(match){
+      const [,bill,tip,people,perPerson,total]=match;
+      examples.push({inputs:[bill,tip,people],expected:total?[perPerson,total]:[perPerson]});
+    }
+  }
+  const checks=[],byInput=new Map();
+  for(const item of explicit){
+    const key=item.inputs.map(Number).join(',');
+    const existing=byInput.get(key);
+    if(existing){
+      if(existing.expected.join(',')!==item.expected.join(','))throw new Error('同一组输入的显式验算结果不一致。');
+      continue;
+    }
     if(checks.length===3)throw new Error('每次生成最多支持三组验算。');
-    checks.push({inputs,expected});
+    checks.push(item);byInput.set(key,item);
+  }
+  // Two different expected lists for the same inferred input are ambiguous.
+  // An explicit check above is authoritative; otherwise omit that input.
+  const inferred=new Map();
+  for(const item of examples){
+    const key=item.inputs.map(Number).join(',');
+    if(byInput.has(key))continue;
+    if(!inferred.has(key))inferred.set(key,item);
+    else if(inferred.get(key)?.expected.join(',')!==item.expected.join(','))inferred.set(key,null);
+  }
+  for(const item of inferred.values()){
+    if(checks.length===3)break;
+    if(item)checks.push(item);
   }
   return checks;
 }

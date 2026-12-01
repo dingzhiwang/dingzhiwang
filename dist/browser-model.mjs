@@ -44,7 +44,9 @@ function requestData({prompt, previousHtml = '', repairNote = ''}) {
     messages.push({role:'assistant',content:previousHtml});
   }
   const task = 'Write the page that satisfies this exact request: ' + prompt.trim();
-  const instruction = repairNote ? task + '\nThe previous implementation failed this check. Correct it: ' + repairNote : task;
+  const revision = previousHtml ? '\nKeep working behavior. Reuse values already calculated and check all requested results against the given example inputs.' : '';
+  const correction = repairNote ? '\nThe page failed this check: ' + repairNote + '\nCorrect the underlying logic for arbitrary inputs and keep the existing controls working.' : '';
+  const instruction = task + revision + correction;
   messages.push({role:'user',content:instruction});
   return messages;
 }

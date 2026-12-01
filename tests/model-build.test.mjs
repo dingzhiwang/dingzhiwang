@@ -29,3 +29,38 @@ test('验算保留精度，允许三组输入，小数和负数，并解释格�
   assert.deepEqual(readAcceptanceCases('创建一个计时器'),[]);
   assert.throws(()=>readAcceptanceCases('验算：7,a→9'),/格式/);
 });
+
+test('识别真实分账回放的两轮完整需求，仅返回需求中给出的结果', async()=>{
+  const {readAcceptanceCases}=await import('../dist/model-build.mjs');
+  const {modelExample}=await import('../dist/model-example.mjs');
+  const initial=readAcceptanceCases(modelExample.versions[0].prompt);
+  const revision=readAcceptanceCases(modelExample.versions[1].prompt);
+  assert.deepEqual(initial,[{inputs:['90','20','3'],expected:['36.00']}]);
+  assert.deepEqual(revision,[{inputs:['90','20','3'],expected:['36.00','108.00']}]);
+  assert.deepEqual(readAcceptanceCases('比如：120,10,2，应显示“人均66.00，全桌合计132.00”。'),[{inputs:['120','10','2'],expected:['66.00','132.00']}]);
+});
+
+test('未标记或只有数量、错误单位顺序、不完整或含糊结果均不做验算', async()=>{
+  const {readAcceptanceCases}=await import('../dist/model-build.mjs');
+  for(const text of [
+    '餐费 90 元，小费 20%，3 人。',
+    '例如 90 元、20%、3 人。',
+    '例如 90 元、20%、3 人，大概 36 元。',
+    '例如 90 元、20 人、3%，人均 36.00 元。',
+    '例如 90 元、20%、3 人，人均 36.00 或 37.00 元。',
+    '例如 90、20、3，人均36.00元。比如 90、20、3，人均37.00元。',
+    '例如餐费 90 元，3 人，人均 30 元。',
+    '例如 3 个输入框、2 个按钮和 1 条结果。'
+  ])assert.deepEqual(readAcceptanceCases(text),[],text);
+});
+
+test('显式验算优先，相同输入不重复，最多取三组', async()=>{
+  const {readAcceptanceCases}=await import('../dist/model-build.mjs');
+  const input='例如 90 元、20%、3 人，人均 36.00 元。验算：90、20、3 → 36.00、108.00。验算：90、20、3 → 36.00、108.00。比如 120元、10％、2位，人均66.00元。例如 60、0、2，人均30元。例如 80、0、2，人均40元。';
+  assert.deepEqual(readAcceptanceCases(input),[
+    {inputs:['90','20','3'],expected:['36.00','108.00']},
+    {inputs:['120','10','2'],expected:['66.00']},
+    {inputs:['60','0','2'],expected:['30']}
+  ]);
+  assert.throws(()=>readAcceptanceCases('验算：1→2；验算：2→3；验算：3→4；验算：4→5'),/最多/);
+});
