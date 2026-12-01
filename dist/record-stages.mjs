@@ -69,7 +69,7 @@ export function countHiddenStages(rows, keys) {
 export function migrateProjectStages(project, makeKey) {
   const lastByDataset = new Map();
   for (const version of project.versions) {
-    if (version.spec.kind === 'custom') continue;
+    if (!Array.isArray(version.spec.lanes)) continue;
     const dataset = version.dataset || version.spec.kind;
     const labels = version.spec.lanes;
     const valid = Array.isArray(version.laneKeys) && version.laneKeys.length === labels.length &&

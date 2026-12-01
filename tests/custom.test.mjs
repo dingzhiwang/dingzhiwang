@@ -8,6 +8,14 @@ test('新主题生成独立字段和输入类型',()=>{
   assert.deepEqual(spec.fields.map(f=>f.type),['text','number','date']);
   assert.equal(parseCustom('做个书单'),null);
 });
+test('替换字段列表保留未请求变动的外观和交互设置',()=>{
+  const initial=parseCustom(example).spec;
+  const configured={...initial,dark:true,search:false,stats:false,accent:'#445577'};
+  const {spec}=parseCustom('字段为釉名、温度、产地',configured);
+  assert.deepEqual(spec,{...configured,fields:spec.fields});
+  assert.deepEqual(spec.fields.slice(0,2),initial.fields.slice(0,2));
+  assert.equal(spec.fields.at(-1).label,'产地');
+});
 test('字段追改保留稳定标识，恢复字段能找回数据',()=>{
   const {spec}=parseCustom(example);
   const add=parseCustom('新增字段 备注',spec).spec;

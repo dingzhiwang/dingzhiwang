@@ -4,6 +4,12 @@ import { revisionLaneKeys, visibleRows, storeRows, removedStageRows, countHidden
 
 const base={spec:{kind:'reading', lanes:['想读','在读','读完']}, laneKeys:['wish','now','done']};
 const makeId=()=>{let n=0;return()=> 'lane-'+ ++n;};
+test('model-generated pages keep their state without allocating lane identifiers',()=>{
+  const p={versions:[{spec:{kind:'generated',title:'计时器',html:'<main></main>'},dataset:'run'}],rows:{run:[]}};
+  const before=structuredClone(p);
+  migrateProjectStages(p,()=>assert.fail('unexpected lane migration'));
+  assert.deepEqual(p,before);
+});
 const revision=(labels, previous)=>({spec:{kind:'reading',lanes:labels},laneKeys:revisionLaneKeys(labels,previous,makeId())});
 const rows=storeRows([{id:'1',stage:0},{id:'2',stage:1},{id:'3',stage:2}],[],base.laneKeys);
 

@@ -37,6 +37,7 @@ async function editRecord(rt, action, fields) {
 }
 async function checkStartScreen(startPage) {
   await startPage.getByRole('heading',{name:'你想创建什么应用？',exact:true}).waitFor();
+  await startPage.locator('#build-mode').selectOption('quick');
   const prompt=startPage.locator('#composer #prompt');
   await prompt.waitFor({state:'visible'});
   assert.equal(await prompt.isEditable(),true);
@@ -132,7 +133,7 @@ try{
   pass('书架升级自定义应用、评分录入与双向恢复');
 
   stage='从已有书架切换至新项目首页';
-  await page.locator('#new-project').click();
+  await page.locator('#new-project').click();await page.locator('#build-mode').selectOption('quick');
   await checkStartScreen(page);
   const boardId=await page.locator('#project-select').inputValue();assert.notEqual(shelfId,boardId);
   pass('已有书架保持可切回，新项目回到空白需求首页');
@@ -144,13 +145,13 @@ try{
   await page.locator('#project-select').selectOption(shelfId);await title('周末书架');
   assert.equal(await frame.getByRole('button',{name:'编辑雨中时间'}).count(),1);
   pass('新项目生成看板、任务换列、刷新、跨项目隔离');
-  await page.locator('#new-project').click();
+  await page.locator('#new-project').click();await page.locator('#build-mode').selectOption('quick');
   await run('做一个费用台账',1);await frame.getByRole('button',{name:'添加支出'}).waitFor();
   await editRecord(frame,'添加支出',{'支出项目':'器材运输','金额（元）':'18.75','日期':'2026-11-30'});
   await saved(4);assert.match(await frame.locator('.hero-copy').innerText(),/88.25/);
   await frame.getByRole('searchbox').fill('器材');assert.equal(await frame.locator('.entry').count(),1);assert.match(await frame.locator('.entry').innerText(),/18.75/);
   pass('台账金额、计算、日期、搜索');
-  await page.locator('#new-project').click();
+  await page.locator('#new-project').click();await page.locator('#build-mode').selectOption('quick');
   await run('创建「釉料样本库」，字段有釉名、温度、烧成日期',1);await title('釉料样本库');
   assert.match(await frame.locator('thead').innerText(),/温度\s*数字/);
   await editRecord(frame,'添加记录',{'釉名':'湖水青','温度':'1240','烧成日期':'2026-11-26'});

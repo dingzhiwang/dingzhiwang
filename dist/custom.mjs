@@ -74,7 +74,7 @@ export function parseCustom(prompt, previous) {
     const derived = prefix.replace(/^(?:请|帮我|给我|我想要|想要|我想|帮忙|麻烦|请帮我|做|制作|新建|建立|创建|生成|搭建|设计|开发|一个|一份|一款|build\s+|create\s+|an?\s+)+/iu,'').trim();
     const title = quoted?.[1] || derived || previous?.title || '我的记录';
     const fields = readFields(match[1]);
-    return changed({kind:'custom',title,fields,accent:previous?.accent}, ['解析 '+fields.length+' 个自定义字段', '生成录入、编辑、搜索和列表界面']);
+    return changed({...previous,kind:'custom',title,fields}, ['解析 '+fields.length+' 个自定义字段', '更新录入表单和记录列表']);
   }
   if (!existing) return null;
   // Reuse the same title, colour and feature vocabulary as the built-in applications.

@@ -51,25 +51,53 @@
           <label class="sr-only" for="prompt">应用生成或修改需求</label>
           <textarea id="prompt" rows="2" placeholder="描述应用的用途、需要记录的信息，或你想修改的地方…" maxlength="3000" required></textarea>
           <div class="composer-bar">
+            <label class="mode-picker">
+              <span class="sr-only">生成模式</span>
+              <select id="build-mode" aria-describedby="model-note">
+                <option value="quick" selected>快速生成</option>
+                <option value="model">模型生成</option>
+              </select>
+            </label>
             <span class="shortcut-hint"><kbd>⌘ / Ctrl</kbd> + <kbd>Enter</kbd></span>
             <button type="submit" id="send" class="button send-button"><span class="in-studio">发送</span><span class="start-only">生成应用</span></button>
           </div>
         </form>
+        <p id="model-note" class="model-note">快速生成适合看板、账本和清单。选「模型生成」可编写番茄钟等交互工具，首次生成时需下载模型。</p>
+        <section id="build-progress" class="build-progress" role="status" aria-live="polite" hidden>
+          <div class="build-progress-line">
+            <span id="build-progress-text"></span>
+            <button id="cancel-build" class="cancel-build" type="button" hidden>取消生成</button>
+          </div>
+          <progress id="build-meter" max="100" aria-labelledby="build-progress-text" hidden></progress>
+        </section>
         <section id="start-examples" class="start-only" aria-labelledby="examples-title">
           <h2 id="examples-title">试试这些需求</h2>
           <div class="example-grid">
-            <button type="button" class="start-example" data-start-prompt="做一个任务看板，改名为「发布计划」，开启搜索和统计">
+            <button type="button" class="start-example" data-start-prompt="做一个任务看板，改名为「发布计划」，开启搜索和统计"
+              data-quick-title="任务看板" data-quick-detail="按阶段跟踪发布任务"
+              data-model-title="聚餐分账" data-model-detail="计算含小费的人均金额"
+              data-model-prompt="做一个叫「聚餐分账」的网页。给餐费金额、小费百分比、用餐人数各一个输入框。点击「计算」后显示人均含小费的金额，保留两位小数。例如 90 元、20%、3 人，人均 36.00 元。验算：90,20,3 → 36.00；验算：120,10,2 → 66.00">
               <span class="example-symbol example-board" aria-hidden="true"><i></i><i></i><i></i></span>
               <span class="example-text"><strong>任务看板</strong><span>按阶段跟踪发布任务</span></span>
             </button>
-            <button type="button" class="start-example" data-start-prompt="做一个费用台账，改名为「旅行账本」，开启搜索和统计">
+            <button type="button" class="start-example" data-start-prompt="做一个费用台账，改名为「旅行账本」，开启搜索和统计"
+              data-quick-title="旅行账本" data-quick-detail="记录开销，汇总支出"
+              data-model-title="番茄钟" data-model-detail="开始、暂停与重置计时"
+              data-model-prompt="创建一个 25 分钟番茄钟：显示剩余分秒，开始后每秒减一，支持暂停、继续和重置。用绿色主题。">
               <span class="example-symbol example-ledger" aria-hidden="true"><i></i><i></i><i></i></span>
               <span class="example-text"><strong>旅行账本</strong><span>记录开销，汇总支出</span></span>
             </button>
-            <button type="button" class="start-example" data-start-prompt="创建「器材清单」，字段有器材名称、数量、购买日期">
+            <button type="button" class="start-example" data-start-prompt="创建「器材清单」，字段有器材名称、数量、购买日期"
+              data-quick-title="器材清单" data-quick-detail="自定义名称、数量和日期"
+              data-model-title="温度换算器" data-model-detail="摄氏度换算成华氏度"
+              data-model-prompt="生成摄氏度转华氏度的小工具，输入摄氏度，点击换算后显示华氏度，结果保留一位小数。验算：0 → 32.0；验算：100 → 212.0">
               <span class="example-symbol example-records" aria-hidden="true"><i></i></span>
               <span class="example-text"><strong>器材清单</strong><span>自定义名称、数量和日期</span></span>
             </button>
+          </div>
+          <div class="model-example-link">
+            <button id="open-model-example" type="button" aria-describedby="model-example-note">查看一次真实生成</button>
+            <p id="model-example-note">打开已生成的示例，查看原始需求、源码并直接试用。无需下载模型。</p>
           </div>
         </section>
       </div>

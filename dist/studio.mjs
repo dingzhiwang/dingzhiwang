@@ -4,27 +4,35 @@ import {planWithServer} from './model-client.mjs';
 import {compile, seedRecords} from './compiler.mjs';
 import {parseCustom, normalizeCustom, promoteRecords} from './custom.mjs';
 import {compileCustom} from './custom-view.mjs';
+import {browserCodeModel,browserModelInfo,checkBrowserModelSupport} from './browser-model.mjs';
+import {compileGenerated,normalizeGeneratedHtml} from './generated-app.mjs';
+import {buildModelVersion,readAcceptanceCases} from './model-build.mjs';
+import {modelExample} from './model-example.mjs';
 import {revisionLaneKeys, visibleRows, storeRows, removedStageRows, countHiddenStages, migrateProjectStages} from './record-stages.mjs';
 
 const $ = id => document.getElementById(id);
 const KEY = 'looplane.studio.v1';
+const TAB_PROJECT = KEY + '.active';
 const uid = () => crypto.randomUUID();
 const specOf = project => project.versions.at(-1)?.spec || null;
 const nameOf = project => specOf(project)?.title || '新项目';
-const compiler = spec => spec.kind === 'custom' ? compileCustom : compile;
+const compiler = spec => spec.kind === 'generated' ? (_,options)=>compileGenerated(spec.html,options) : spec.kind === 'custom' ? compileCustom : compile;
 const datasetOf = version => version?.dataset || version?.spec.kind;
 function rowsFor(project, version = project.versions.at(-1)) {
   const {spec,laneKeys} = version;
-  const rows = project.rows[datasetOf(version)] ?? (spec.kind === 'custom' ? [] : seedRecords(spec.kind));
+  const rows = project.rows[datasetOf(version)] ?? (['custom','generated'].includes(spec.kind) ? [] : seedRecords(spec.kind));
   return visibleRows(rows,laneKeys);
 }
 const userMessage = text => ({role:'user',text});
 const agentMessage = (text,steps=[],meta='') => ({role:'assistant',text,steps,meta});
-const normalize = spec => spec.kind === 'custom' ? normalizeCustom(spec) : normalizeSpec(spec);
+function normalize(spec) {
+  if(spec.kind==='generated') return {kind:'generated',title:String(spec.title || '生成应用').slice(0,60),html:normalizeGeneratedHtml(spec.html)};
+  return spec.kind === 'custom' ? normalizeCustom(spec) : normalizeSpec(spec);
+}
 
 function blankProject() { return {id:uid(),versions:[],rows:{},messages:[]}; }
 function loadState(raw) {
-  const data=JSON.parse(raw);
+  const data=typeof raw==='string' ? JSON.parse(raw) : raw;
   if (data?.format!==1 || !Array.isArray(data.projects) || !data.projects.length || !data.projects.some(p=>p.id===data.active)) throw new Error();
   for (const p of data.projects) {
     if (typeof p.id !== 'string' || !Array.isArray(p.versions) || !Array.isArray(p.messages) || !p.rows || typeof p.rows!=='object') throw new Error();
@@ -37,33 +45,125 @@ let state, startup='', memoryOnly=false;
 try {
   const raw=localStorage.getItem(KEY);
   state=raw?loadState(raw):createWorkspace(blankProject,uid);
-  if (!raw || prepareEntry(state,{makeProject:blankProject})) {
+  const upgraded=prepareEntry(state,{makeProject:blankProject});
+  if (!raw || upgraded || JSON.stringify(state)!==raw) {
     state.stamp=uid();
     localStorage.setItem(KEY,JSON.stringify(state));
   }
 } catch {
   state??=createWorkspace(blankProject,uid); memoryOnly=true; startup='存储不可用或旧数据无法读取。当前会话可用，可导出 HTML 保存。';
 }
+try {
+  const selected=sessionStorage.getItem(TAB_PROJECT);
+  if(state.projects.some(p=>p.id===selected)) state.active=selected;
+} catch { /* The current tab can still select projects for this session. */ }
+function rememberSelection(){
+  try {sessionStorage.setItem(TAB_PROJECT,state.active);} catch { /* Storage is optional. */ }
+}
+rememberSelection();
 let busy=false, pane='preview', frameId='', phone=false, downloadURL='', drafts=new Map();
 const current=()=>state.projects.find(p=>p.id===state.active);
-function status(msg) { $('status').textContent=msg; }
-function save() {
-  try {
-    if (memoryOnly) return false;
-    const existing=localStorage.getItem(KEY);
-    if (existing && JSON.parse(existing).stamp !== state.stamp) {
-      state=loadState(existing); draw(); status('另一标签页已更新项目，请重新操作。');
-      return false;
+let syncNotice='';
+function status(msg) { $('status').textContent=syncNotice || msg; }
+function clearSyncNotice(){
+  syncNotice='';
+  $('sync-feedback')?.remove();
+}
+document.addEventListener('pointerdown',clearSyncNotice,true);
+document.addEventListener('keydown',clearSyncNotice,true);
+const snapshotProjects=projects=>new Map(projects.map(p=>[p.id,JSON.stringify(p)]));
+let savedProjects=snapshotProjects(state.projects);
+function drawProjectList(){
+  $('project-select').replaceChildren(...state.projects.map(p=>new Option(nameOf(p),p.id,false,p.id===state.active)));
+}
+// Merge projects by their last shared content, preserving the in-memory object
+// for an unchanged project. A pending build uses that identity to guard commit.
+function readShared(){
+  const latest=JSON.parse(localStorage.getItem(KEY));
+  if(!latest || latest.stamp===state.stamp) return true;
+  const shared=loadState(latest);
+  const remote=snapshotProjects(shared.projects);
+  const mine=new Map(state.projects.map(p=>[p.id,p]));
+  const before=current();
+  let conflict=false;
+  const combined=shared.projects.map(incoming=>{
+    const local=mine.get(incoming.id);
+    mine.delete(incoming.id);
+    if(!local) return incoming;
+    const baseline=savedProjects.get(incoming.id);
+    const theirs=remote.get(incoming.id), ours=JSON.stringify(local);
+    if(theirs===baseline || ours===theirs) return local;
+    if(ours!==baseline) conflict=true;
+    return incoming;
+  });
+  state.projects=[...combined,...mine.values()];
+  state.stamp=shared.stamp;
+  savedProjects=remote;
+  if(before!==current()){
+    if(busy || conflict){
+      const request=before.messages.findLast(m=>m.role==='user');
+      if(busy && request && !drafts.has(before.id)) drafts.set(before.id,request.text);
+      syncNotice='此项目已在另一标签页更新。本次未提交的修改需按最新版本重试。';
+      if(!$('sync-feedback')){
+        const feedback=document.createElement('p');
+        feedback.id='sync-feedback';feedback.className='model-note';
+        feedback.setAttribute('role','alert');feedback.textContent=syncNotice;
+        $('composer').before(feedback);
+      }
     }
-    const stamp=uid();
-    localStorage.setItem(KEY,JSON.stringify({...state,stamp})); state.stamp=stamp; return true;
+    draw();
+    status('当前项目已从另一标签页刷新，请检查尚未保存的表单输入。');
+  } else {
+    drawProjectList();
+  }
+  return !conflict;
+}
+function writeShared(){
+  const merged=readShared();
+  const stamp=uid();
+  localStorage.setItem(KEY,JSON.stringify({...state,stamp}));
+  state.stamp=stamp;
+  savedProjects=snapshotProjects(state.projects);
+  return merged;
+}
+let lockDatabase;
+async function writeWithDatabaseLock(){
+  if(!lockDatabase) lockDatabase=new Promise((resolve,reject)=>{
+    const request=indexedDB.open(KEY+'.locks',1);
+    request.onupgradeneeded=()=>request.result.createObjectStore('workspace');
+    request.onsuccess=()=>resolve(request.result);
+    request.onerror=()=>reject(request.error);
+  });
+  const db=await lockDatabase;
+  return new Promise((resolve,reject)=>{
+    // A readwrite transaction locks this store across tabs. The snapshot is
+    // read and updated synchronously while the transaction holds the lock.
+    const transaction=db.transaction('workspace','readwrite');
+    let result;
+    transaction.objectStore('workspace').get('writer').onsuccess=()=>{
+      try {result=writeShared();} catch(error){transaction.abort();reject(error);}
+    };
+    transaction.oncomplete=()=>resolve(result);
+    transaction.onabort=()=>reject(transaction.error || Error('Workspace transaction aborted'));
+  });
+}
+async function save(){
+  rememberSelection();
+  if(memoryOnly) return true;
+  try {
+    // The read/merge/write sequence spans multiple localStorage operations.
+    // An origin-wide lock prevents two tabs from committing stale snapshots.
+    if(navigator.locks) return await navigator.locks.request(KEY,writeShared);
+    return await writeWithDatabaseLock();
   } catch {
-    memoryOnly=true; status('浏览器存储空间不足。当前改动仅存于此会话，可导出 HTML。'); return false;
+    memoryOnly=true;
+    status('浏览器存储空间不足或不可用。当前改动仅存于此会话，可导出 HTML。');
+    return true;
   }
 }
 window.addEventListener('storage',e=>{
   if(e.key!==KEY || !e.newValue || memoryOnly) return;
-  try { state=loadState(e.newValue); draw(); status('已同步另一标签页的改动'); } catch { status('另一标签页的存储数据无法读取'); }
+  try {readShared();} catch {status('另一标签页的存储数据无法读取');}
 });
 const node=(tag,cls,text)=>{
   const element=document.createElement(tag);
@@ -71,6 +171,37 @@ const node=(tag,cls,text)=>{
   if(text!==undefined) element.textContent=text;
   return element;
 };
+const requestedMode=new Map();
+let deviceModel={supported:false,reason:'正在检查设备支持情况…'}, probing=true, buildTask=null;
+function modeFor(p){
+  const spec=specOf(p);
+  return spec ? (spec.kind==='generated'?'model':'quick') : requestedMode.get(p.id) || (deviceModel.supported?'model':'quick');
+}
+function drawMode(){
+  const p=current(), spec=specOf(p), model=modeFor(p)==='model';
+  $('build-mode').value=model?'model':'quick';
+  $('build-mode').disabled=busy || !!spec;
+  $('model-note').textContent=model
+    ? deviceModel.supported ? browserModelInfo.name+' 在本机编写代码。'+browserModelInfo.sizeLabel+'。' : deviceModel.reason+' 可打开已验证的模型示例。'
+    : spec ? '当前项目使用结构化生成。新建项目可以切换生成方式。' : '快速生成支持看板、账本和自定义清单。'+(probing?'':deviceModel.supported?'选择模型生成可编写其他交互工具。':'此设备可直接试用下方的真实模型示例。');
+  $('send').querySelector('.start-only').textContent=model?'用模型生成':'生成应用';
+  for(const card of document.querySelectorAll('[data-start-prompt]')){
+    card.querySelector('strong').textContent=model?card.dataset.modelTitle:card.dataset.quickTitle;
+    card.querySelector('.example-text > span').textContent=model?card.dataset.modelDetail:card.dataset.quickDetail;
+  }
+  $('open-model-example').disabled=busy;
+}
+function showProgress(info){
+  if(!info){$('build-progress').hidden=true;$('cancel-build').hidden=true;return;}
+  $('build-progress').hidden=false;$('build-progress-text').textContent=info.text;
+  $('cancel-build').hidden=!buildTask;
+  const meter=$('build-meter');meter.hidden=false;
+  if(Number.isFinite(info.progress))meter.value=Math.round(Math.max(0,Math.min(1,info.progress))*100);
+  else meter.removeAttribute('value');
+}
+$('build-mode').onchange=e=>{requestedMode.set(current().id,e.target.value);drawMode();drawChat();};
+$('cancel-build').onclick=()=>buildTask?.abort();
+checkBrowserModelSupport().then(item=>{deviceModel=item;probing=false;drawMode();drawChat();});
 function scrollMessages(){ const log=$('messages'); log.scrollTop=log.scrollHeight; }
 function drawChat() {
   const p=current(), messages=p.messages.length ? p.messages : [agentMessage('你想做什么应用？',['可以生成书单、看板或台账。也可以直接列出自己的字段，例如“创建器材清单，字段有名称、数量、购买日期”。'])];
@@ -85,7 +216,7 @@ function drawChat() {
     log.append(block);
   }
   const spec=specOf(p);
-  const suggestions=!spec ? [['书单','做一个阅读书单'],['任务看板','做一个任务看板，改名为「发布计划」'],['费用台账','做一个费用台账'],['自定义字段','创建「釉料样本库」，字段有釉名、温度、烧成日期']] :
+  const suggestions=modeFor(p)==='model' ? (spec ? [['修改外观','保留所有交互，改成深绿色主题。'],['保存数据','保留已有功能，刷新后恢复用户输入。']] : [['小费计算器','做一个小费计算器。输入金额和比例，点击计算后显示小费。']]) : !spec ? [['书单','做一个阅读书单'],['任务看板','做一个任务看板，改名为「发布计划」'],['费用台账','做一个费用台账'],['自定义字段','创建「釉料样本库」，字段有釉名、温度、烧成日期']] :
     spec.kind==='custom' ? [['新增字段','新增字段 备注'],['改个名字','改名为「工作室档案」'],[spec.dark?'浅色模式':'深色模式',spec.dark?'改成浅色模式':'改成深色模式']] :
     [[spec.dark?'浅色模式':'深色模式',spec.dark?'改成浅色模式':'改成深色模式'],[spec.stats?'隐藏统计':'显示统计',spec.stats?'隐藏统计':'显示统计'],['换主题色',spec.accent==='#4958a6'?'主题改为墨绿':'主题改成靛蓝色']];
   $('suggestions').replaceChildren(...suggestions.map(([label,prompt])=>{
@@ -105,24 +236,24 @@ function setTabs(){
   $('canvas').classList.toggle('phone',phone && pane==='preview');
   $('viewport').setAttribute('aria-pressed',String(phone));
   $('viewport').disabled=!spec||pane==='code'; $('code-tab').disabled=!spec; $('export').disabled=!spec;
-  if(spec && pane==='code') $('source').textContent=standalone();
+  if(spec && pane==='code') $('source').textContent=spec.kind==='generated'?spec.html:standalone();
 }
 function standalone(){
   const p=current(),spec=specOf(p);
-  return compiler(spec)(spec,{records:rowsFor(p),projectId:p.id+'-'+datasetOf(p.versions.at(-1))});
+  return compiler(spec)(spec,{embedded:false,records:rowsFor(p),projectId:p.id+'-'+datasetOf(p.versions.at(-1))});
 }
 let undoStages=[];
 function draw(){
   const p=current(),spec=specOf(p);
   const start=!spec && !p.messages.length && !busy;
   document.body.classList.toggle('is-start',start);
-  $('project-select').replaceChildren(...state.projects.map(proj=>new Option(nameOf(proj),proj.id,false,proj===p)));
+  drawProjectList();
   $('project-name').textContent=nameOf(p);
   $('versions').replaceChildren(...p.versions.map((v,i)=>new Option('v'+(i+1)+' · '+v.label,i,false,i===p.versions.length-1)).reverse());
   $('versions').disabled=busy||p.versions.length<2; $('restore').disabled=true;
   $('new-project').disabled=busy; $('project-select').disabled=busy; $('send').disabled=busy;
   $('prompt').value=drafts.get(p.id) || '';
-  drawChat(); setTabs();
+  drawMode();drawChat();setTabs();
   frameId=uid(); undoStages=[];
   if(spec) {
     $('frame').srcdoc=compiler(spec)(spec,{records:rowsFor(p),embedded:true,projectId:frameId});
@@ -130,7 +261,10 @@ function draw(){
   status(memoryOnly?'当前会话 · 未写入浏览器存储':spec?'已保存到此浏览器 · 当前 v'+p.versions.length:'等待第一条需求');
 }
 function mobileChat(show){document.body.classList.toggle('show-chat',show);$('mobile-chat').setAttribute('aria-pressed',String(show));$('mobile-preview').setAttribute('aria-pressed',String(!show));}
-window.addEventListener('message',({source,data})=>{
+window.addEventListener('message',async ({source,data})=>{
+  if(source===$('frame').contentWindow && data?.type==='looplane:error' && data.projectId===frameId){
+    status('预览运行错误：'+String(data.message || '').slice(0,180));return;
+  }
   if(source!==$('frame').contentWindow || data?.type!=='looplane:records' || data.projectId!==frameId || !Array.isArray(data.records) || data.records.length>500) return;
   const p=current(), spec=specOf(p); if(!spec) return;
   const payload=JSON.stringify(data.records);
@@ -139,18 +273,26 @@ window.addEventListener('message',({source,data})=>{
   const prior=p.rows[dataset] || [];
   p.rows[dataset]=storeRows(data.records,[...undoStages,...prior],version.laneKeys);
   undoStages=version.laneKeys ? removedStageRows(prior,data.records) : [];
-  if(save()) status('应用数据已保存 · '+data.records.length+' 条记录');
-  if(pane==='code') $('source').textContent=standalone();
+  if(await save() && !memoryOnly && current()===p) status('应用数据已保存 · '+data.records.length+' 条记录');
+  if(pane==='code' && spec.kind!=='generated') $('source').textContent=standalone();
 });
-function verifyBuild(spec,records){
+function verifyBuild(spec,records,signal,checks=[]){
   // Stage new output in a separate opaque-origin frame. Failed builds never replace the last good preview.
   const id=uid(), frame=document.createElement('iframe');
-  frame.setAttribute('sandbox','allow-scripts');frame.hidden=true;frame.title='校验生成结果';
+  frame.setAttribute('sandbox','allow-scripts');frame.setAttribute('aria-hidden','true');frame.tabIndex=-1;
+  frame.style.cssText='position:fixed;left:-15000px;top:0;width:820px;height:580px;pointer-events:none';frame.title='校验生成结果';
   return new Promise((resolve,reject)=>{
-    const finish=error=>{clearTimeout(timer);window.removeEventListener('message',listen);frame.remove();error?reject(error):resolve();};
-    const listen=e=>{if(e.source===frame.contentWindow && e.data?.projectId===id && e.data?.type==='looplane:ready') finish();};
-    const timer=setTimeout(()=>finish(new Error('预览未成功启动，已保留当前版本。请重新生成。')),6000);
-    try { frame.srcdoc=compiler(spec)(spec,{records,embedded:true,projectId:id});window.addEventListener('message',listen);document.body.append(frame); }
+    const finish=error=>{clearTimeout(timer);window.removeEventListener('message',listen);signal?.removeEventListener('abort',abort);frame.remove();error?reject(error):resolve();};
+    const abort=()=>finish(new DOMException('生成已取消','AbortError'));
+    const listen=e=>{
+      if(e.source!==frame.contentWindow || e.data?.projectId!==id)return;
+      if(e.data.type==='looplane:error')finish(new Error(String(e.data.message || '运行时错误').slice(0,240)));
+      if(e.data.type==='looplane:ready')finish();
+    };
+    const timer=setTimeout(()=>finish(new Error('预览启动超时。')),12000);
+    if(signal?.aborted){abort();return;}
+    signal?.addEventListener('abort',abort,{once:true});
+    try { frame.srcdoc=compiler(spec)(spec,{records,embedded:true,projectId:id,checks});window.addEventListener('message',listen);document.body.append(frame); }
     catch(error){finish(error);}
   });
 }
@@ -160,54 +302,82 @@ async function submit(event){
   if(!text) return;
   if(text.length>3000){status('指令最多 3000 个字符');return;}
   busy=true; mobileChat(true); drafts.delete(p.id); p.messages.push(userMessage(text));
-  save(); draw(); status('正在解析需求并验证生成的网页…');
+  if(!await save() || p!==current()){busy=false;draw();return;}
+  draw(); status('正在解析需求并验证生成的网页…');
   const previous=specOf(p);
   try {
-    const explicitFields=/字段|\bfields?\b/iu.test(text);
-    const fieldPlan=explicitFields ? parseCustom(text,previous) : null;
-    const result=fieldPlan || await planWithServer(text,previous) || parseCustom(text,previous) || await plan(text,previous?.kind==='custom'?null:previous);
+    let result;
+    if(modeFor(p)==='model'){
+      buildTask=new AbortController();
+      const checks=readAcceptanceCases(text);
+      result=await buildModelVersion({prompt:text,previous,records:previous?rowsFor(p):[],signal:buildTask.signal,
+        generate:browserCodeModel,normalizeHtml:normalizeGeneratedHtml,engine:browserModelInfo.name,
+        check:(spec,rows,signal)=>verifyBuild(spec,rows,signal,checks),report:showProgress});
+      if(checks.length)result.steps.push('已执行并通过 '+checks.length+' 组输入与输出验算');
+    } else {
+      const explicitFields=/字段|\bfields?\b/iu.test(text);
+      const fieldPlan=explicitFields ? parseCustom(text,previous) : null;
+      result=fieldPlan || await planWithServer(text,previous) || parseCustom(text,previous) || await plan(text,previous?.kind==='custom'?null:previous);
+    }
     const spec=normalize(result.spec);
     if(previous && JSON.stringify(spec)===JSON.stringify(previous)) throw new Error('当前版本已满足这条指令，可以继续描述其他改动。');
     const priorVersion=p.versions.at(-1);
     const dataset=previous?.kind===spec.kind ? datasetOf(priorVersion) : uid();
     const version={spec,dataset,label:text.length>22?text.slice(0,22)+'…':text,engine:result.engine};
-    if(spec.kind!=='custom') version.laneKeys=revisionLaneKeys(spec.lanes,previous?.kind===spec.kind ? priorVersion : null,uid);
+    if(Array.isArray(spec.lanes)) version.laneKeys=revisionLaneKeys(spec.lanes,previous?.kind===spec.kind ? priorVersion : null,uid);
     const nextRows=()=>result.promoteFrom ? promoteRecords(rowsFor(p),previous,spec) : rowsFor(p,version);
-    await verifyBuild(spec,nextRows());
+    if(!result.verified)await verifyBuild(spec,nextRows());
     if(p!==current()) throw new Error('项目已在其他标签页更新，请再次发送指令。');
     p.rows[dataset] ??= storeRows(nextRows(),[],version.laneKeys);
     p.versions.push(version);
     const hidden=countHiddenStages(p.rows[dataset],version.laneKeys);
-    const steps=[...result.steps,'已在隔离预览中运行验证'];
+    const steps=result.verified?[...result.steps]:[...result.steps,'已在隔离预览中运行验证'];
     if(hidden) steps.push(hidden+' 条记录的原分组已隐藏，暂显示在最后一组。恢复旧版可找回原分组。');
     p.messages.push(agentMessage('已生成 '+spec.title,steps,'版本 '+p.versions.length+' · '+result.engine));
-    save(); pane='preview';mobileChat(false);
+    if(await save() && p===current()){pane='preview';mobileChat(false);}
   } catch(err) {
     if(p===current()){
       const msg=err instanceof Error?err.message:'生成失败，请再试一次。';
-      p.messages.push(agentMessage('本轮未生成新版本',[msg],'生成反馈'));
-      drafts.set(p.id,text);save();
+      p.messages.push(agentMessage(err?.name==='AbortError'?'本轮已取消':'本轮未生成新版本',[msg],'生成反馈'));
+      drafts.set(p.id,text);await save();
     }
     mobileChat(true);
-  } finally {busy=false;draw();}
+  } finally {busy=false;buildTask=null;showProgress(null);draw();}
 }
 $('composer').addEventListener('submit',submit);
 for (const example of document.querySelectorAll('[data-start-prompt]')) {
   example.addEventListener('click',()=>{
-    const prompt=example.dataset.startPrompt;
+    const prompt=modeFor(current())==='model'?example.dataset.modelPrompt:example.dataset.startPrompt;
     $('prompt').value=prompt;
     drafts.set(current().id,prompt);
     $('prompt').focus();
   });
 }
+$('open-model-example').onclick=async()=>{
+  if(busy)return;
+  let project=state.projects.find(p=>p.exampleId===modelExample.id);
+  if(!project){
+    project=blankProject();
+    project.exampleId=modelExample.id;
+    const dataset=uid();
+    for (const [index,example] of modelExample.versions.entries()){
+      const spec=normalize({kind:'generated',html:example.html,title:modelExample.title});
+      project.versions.push({spec,dataset,label:example.label,engine:modelExample.engine});
+      project.messages.push(userMessage(example.prompt),
+        agentMessage('实测版本 '+(index+1)+' · '+example.label,example.checks,'已保存的模型生成记录 · '+modelExample.device));
+    }
+    project.rows[dataset]=[];state.projects.push(project);
+  }
+  state.active=project.id;pane='preview';await save();draw();mobileChat(false);
+};
 $('prompt').addEventListener('input',()=>drafts.set(current().id,$('prompt').value));
 $('prompt').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&!e.isComposing){e.preventDefault();$('composer').requestSubmit();}});
-$('project-select').onchange=e=>{if(busy)return;state.active=e.target.value;pane='preview';save();draw();};
-$('new-project').onclick=()=>{
+$('project-select').onchange=e=>{if(busy)return;state.active=e.target.value;pane='preview';rememberSelection();draw();};
+$('new-project').onclick=async ()=>{
   if(busy)return;
-  let p=state.projects.find(p=>!p.versions.length && !p.messages.length);
-  if(!p){p=blankProject();state.projects.push(p);}
-  state.active=p.id;pane='preview';save();draw();mobileChat(true);$('prompt').focus();
+  const p=blankProject();
+  state.projects.push(p);
+  state.active=p.id;pane='preview';await save();draw();mobileChat(true);$('prompt').focus();
 };
 $('versions').onchange=()=>{
   const n=Number($('versions').value);
@@ -223,8 +393,8 @@ $('restore').onclick=async()=>{
     await verifyBuild(old.spec,rowsFor(p,old));
     if(current()!==p)return;
     p.versions.push({...old,dataset,label:'恢复 v'+(n+1)});
-    p.messages.push(agentMessage('已恢复 v'+(n+1),['应用记录保留，恢复操作已另存为新版本。'],'版本 '+p.versions.length));save();pane='preview';
-  }catch(err){p.messages.push(agentMessage('恢复失败',[err.message]));save();}
+    p.messages.push(agentMessage('已恢复 v'+(n+1),['应用记录保留，恢复操作已另存为新版本。'],'版本 '+p.versions.length));if(await save())pane='preview';
+  }catch(err){p.messages.push(agentMessage('恢复失败',[err.message]));await save();}
   finally{busy=false;draw();}
 };
 $('preview-tab').onclick=()=>{pane='preview';setTabs();};
