@@ -7,6 +7,8 @@ import {compileCustom} from './custom-view.mjs';
 import {browserCodeModel,browserModelInfo,checkBrowserModelSupport} from './browser-model.mjs';
 import {compileGenerated,normalizeGeneratedHtml} from './generated-app.mjs';
 import {buildModelVersion,readAcceptanceCases} from './model-build.mjs';
+import {buildInteractiveApp,componentForRequest,repairRequest} from './interactive-apps.mjs';
+import {interactionFixtures} from './interaction-checks.mjs';
 import {modelExample} from './model-example.mjs';
 import {revisionLaneKeys, visibleRows, storeRows, removedStageRows, countHiddenStages, migrateProjectStages} from './record-stages.mjs';
 
@@ -26,7 +28,12 @@ function rowsFor(project, version = project.versions.at(-1)) {
 const userMessage = text => ({role:'user',text});
 const agentMessage = (text,steps=[],meta='') => ({role:'assistant',text,steps,meta});
 function normalize(spec) {
-  if(spec.kind==='generated') return {kind:'generated',title:String(spec.title || '生成应用').slice(0,60),html:normalizeGeneratedHtml(spec.html)};
+  if(spec.kind==='generated') {
+    const generated={kind:'generated',title:String(spec.title || '生成应用').slice(0,60),html:normalizeGeneratedHtml(spec.html)};
+    if(['2048','tasks'].includes(spec.component?.kind))generated.component=spec.component;
+    if(['2048','tasks'].includes(spec.behavior))generated.behavior=spec.behavior;
+    return generated;
+  }
   return spec.kind === 'custom' ? normalizeCustom(spec) : normalizeSpec(spec);
 }
 
@@ -175,7 +182,8 @@ const requestedMode=new Map();
 let deviceModel={supported:false,reason:'正在检查设备支持情况…'}, probing=true, buildTask=null;
 function modeFor(p){
   const spec=specOf(p);
-  return spec ? (spec.kind==='generated'?'model':'quick') : requestedMode.get(p.id) || (deviceModel.supported?'model':'quick');
+  if(spec)return spec.component?.mode || (spec.kind==='generated'?'model':'quick');
+  return requestedMode.get(p.id) || (deviceModel.supported?'model':'quick');
 }
 function drawMode(){
   const p=current(), spec=specOf(p), model=modeFor(p)==='model';
@@ -183,7 +191,7 @@ function drawMode(){
   $('build-mode').disabled=busy || !!spec;
   $('model-note').textContent=model
     ? deviceModel.supported ? browserModelInfo.name+' 在本机编写代码。'+browserModelInfo.sizeLabel+'。' : deviceModel.reason+' 可打开已验证的模型示例。'
-    : spec ? '当前项目使用结构化生成。新建项目可以切换生成方式。' : '快速生成支持看板、账本和自定义清单。'+(probing?'':deviceModel.supported?'选择模型生成可编写其他交互工具。':'此设备可直接试用下方的真实模型示例。');
+    : spec ? '当前项目使用快速生成。新建项目可以切换生成方式。' : '快速生成支持 2048、待办、看板、账本和自定义清单。'+(probing?'':deviceModel.supported?'选择模型生成可编写其他交互工具。':'此设备可直接试用下方的真实模型示例。');
   $('send').querySelector('.start-only').textContent=model?'用模型生成':'生成应用';
   for(const card of document.querySelectorAll('[data-start-prompt]')){
     card.querySelector('strong').textContent=model?card.dataset.modelTitle:card.dataset.quickTitle;
@@ -217,8 +225,13 @@ function drawChat() {
   }
   const spec=specOf(p);
   const suggestions=modeFor(p)==='model' ? (spec ? [['修改外观','保留所有交互，改成深绿色主题。'],['保存数据','保留已有功能，刷新后恢复用户输入。']] : [['小费计算器','做一个小费计算器。输入金额和比例，点击计算后显示小费。']]) : !spec ? [['书单','做一个阅读书单'],['任务看板','做一个任务看板，改名为「发布计划」'],['费用台账','做一个费用台账'],['自定义字段','创建「釉料样本库」，字段有釉名、温度、烧成日期']] :
+    spec.component ? [['更改名称','改名为「'+(spec.component.kind==='2048'?'周末 2048':'周五清单')+'」'],['换主题色','主题改为墨绿'],[spec.component.config.theme==='dark'?'浅色模式':'深色模式',spec.component.config.theme==='dark'?'改成浅色模式':'改成深色模式']] :
     spec.kind==='custom' ? [['新增字段','新增字段 备注'],['改个名字','改名为「工作室档案」'],[spec.dark?'浅色模式':'深色模式',spec.dark?'改成浅色模式':'改成深色模式']] :
     [[spec.dark?'浅色模式':'深色模式',spec.dark?'改成浅色模式':'改成深色模式'],[spec.stats?'隐藏统计':'显示统计',spec.stats?'隐藏统计':'显示统计'],['换主题色',spec.accent==='#4958a6'?'主题改为墨绿':'主题改成靛蓝色']];
+  if(spec?.kind==='generated' && !spec.component){
+    const kind=componentForRequest('修复',spec,p.messages);
+    if(kind)suggestions.unshift(['修复当前应用',kind==='2048'?'修复当前 2048 的移动、合并计分和重新开始，保留棋局。':'修复当前任务清单的完成、取消完成和删除，保留已录入任务。']);
+  }
   $('suggestions').replaceChildren(...suggestions.map(([label,prompt])=>{
     const b=node('button','suggestion',label); b.type='button';b.title=prompt;b.disabled=busy;
     b.onclick=()=>{$('prompt').value=prompt;$('prompt').focus();};return b;
@@ -276,7 +289,7 @@ window.addEventListener('message',async ({source,data})=>{
   if(await save() && !memoryOnly && current()===p) status('应用数据已保存 · '+data.records.length+' 条记录');
   if(pane==='code' && spec.kind!=='generated') $('source').textContent=standalone();
 });
-function verifyBuild(spec,records,signal,checks=[]){
+function verifyBuild(spec,records,signal,checks=[],interaction=null){
   // Stage new output in a separate opaque-origin frame. Failed builds never replace the last good preview.
   const id=uid(), frame=document.createElement('iframe');
   frame.setAttribute('sandbox','allow-scripts');frame.setAttribute('aria-hidden','true');frame.tabIndex=-1;
@@ -292,9 +305,14 @@ function verifyBuild(spec,records,signal,checks=[]){
     const timer=setTimeout(()=>finish(new Error('预览启动超时。')),12000);
     if(signal?.aborted){abort();return;}
     signal?.addEventListener('abort',abort,{once:true});
-    try { frame.srcdoc=compiler(spec)(spec,{records,embedded:true,projectId:id,checks});window.addEventListener('message',listen);document.body.append(frame); }
+    try { frame.srcdoc=compiler(spec)(spec,{records,embedded:true,projectId:id,checks,interaction});window.addEventListener('message',listen);document.body.append(frame); }
     catch(error){finish(error);}
   });
+}
+async function verifyInteractions(spec,kind,signal){
+  showProgress({text:kind==='2048'?'正在逐向验证棋盘、合并计分和重新开始…':'正在验证勾选、取消完成、删除和旧任务恢复…'});
+  const fixtures=interactionFixtures(kind);
+  await Promise.all(fixtures.map(({name,records})=>verifyBuild(spec,records,signal,[],{kind,name})));
 }
 async function submit(event){
   event.preventDefault(); if(busy) return;
@@ -307,27 +325,52 @@ async function submit(event){
   const previous=specOf(p);
   try {
     let result;
-    if(modeFor(p)==='model'){
+    const mode=modeFor(p), kind=componentForRequest(text,previous,p.messages.slice(0,-1));
+    if(kind && (!previous?.behavior || repairRequest.test(text))){
+      buildTask=new AbortController();
+      const offlineRepair=!deviceModel.supported && previous?.kind==='generated' && repairRequest.test(text);
+      result=await buildInteractiveApp({kind,prompt:text,previous,mode:offlineRepair?'quick':mode,
+        generate:browserCodeModel,report:showProgress,signal:buildTask.signal});
+    }
+    if(!result && mode==='model'){
       buildTask=new AbortController();
       const checks=readAcceptanceCases(text);
-      result=await buildModelVersion({prompt:text,previous,records:previous?rowsFor(p):[],signal:buildTask.signal,
+      // If a request adds a feature outside the component, let the model edit
+      // runnable source and hold the result to the same core behavior contract.
+      const base=kind && !previous?.component && !previous?.behavior
+        ? (await buildInteractiveApp({kind,prompt:text,previous,mode:'quick'})).spec : previous;
+      result=await buildModelVersion({prompt:text,previous:base,records:previous?rowsFor(p):[],signal:buildTask.signal,
         generate:browserCodeModel,normalizeHtml:normalizeGeneratedHtml,engine:browserModelInfo.name,
-        check:(spec,rows,signal)=>verifyBuild(spec,rows,signal,checks),report:showProgress});
+        check:async(spec,rows,signal)=>{
+          await verifyBuild(spec,rows,signal,checks);
+          if(kind)await verifyInteractions(spec,kind,signal);
+        },report:showProgress});
       if(checks.length)result.steps.push('已执行并通过 '+checks.length+' 组输入与输出验算');
-    } else {
+      if(kind)result.spec.behavior=kind;
+    } else if(!result) {
       const explicitFields=/字段|\bfields?\b/iu.test(text);
       const fieldPlan=explicitFields ? parseCustom(text,previous) : null;
       result=fieldPlan || await planWithServer(text,previous) || parseCustom(text,previous) || await plan(text,previous?.kind==='custom'?null:previous);
     }
     const spec=normalize(result.spec);
-    if(previous && JSON.stringify(spec)===JSON.stringify(previous)) throw new Error('当前版本已满足这条指令，可以继续描述其他改动。');
+    const unchanged=previous && JSON.stringify(spec)===JSON.stringify(previous);
+    if(unchanged && !(result.behavior && repairRequest.test(text))) throw new Error('当前版本已满足这条指令，可以继续描述其他改动。');
     const priorVersion=p.versions.at(-1);
-    const dataset=previous?.kind===spec.kind ? datasetOf(priorVersion) : uid();
+    const switchesComponent=previous?.component && spec.component && previous.component.kind!==spec.component.kind;
+    const dataset=previous?.kind===spec.kind && !switchesComponent ? datasetOf(priorVersion) : uid();
     const version={spec,dataset,label:text.length>22?text.slice(0,22)+'…':text,engine:result.engine};
     if(Array.isArray(spec.lanes)) version.laneKeys=revisionLaneKeys(spec.lanes,previous?.kind===spec.kind ? priorVersion : null,uid);
     const nextRows=()=>result.promoteFrom ? promoteRecords(rowsFor(p),previous,spec) : rowsFor(p,version);
-    if(!result.verified)await verifyBuild(spec,nextRows());
+    if(!result.verified)await verifyBuild(spec,nextRows(),buildTask?.signal);
+    if(result.behavior){
+      await verifyInteractions(spec,result.behavior,buildTask.signal);
+      result.steps.push(result.behavior==='2048'?'已在四个独立棋局实测方向键、合并计分与重开':'已实测新增、勾选、取消完成、删除及旧清单中的同名任务');
+    }
     if(p!==current()) throw new Error('项目已在其他标签页更新，请再次发送指令。');
+    if(unchanged){
+      p.messages.push(agentMessage('当前版本已通过交互复验',result.steps,result.engine));
+      await save();pane='preview';mobileChat(false);return;
+    }
     p.rows[dataset] ??= storeRows(nextRows(),[],version.laneKeys);
     p.versions.push(version);
     const hidden=countHiddenStages(p.rows[dataset],version.laneKeys);

@@ -12,6 +12,7 @@ export function runGeneratedWorker(program) {
   listen('unhandledrejection',e=>{e.preventDefault();fail(e.reason);});
   const byRef=new Map(), handlers=new WeakMap();
   let next=-1, root, document, window, storage, state, allowedTags;
+  let resolveAction=()=>undefined, builtinWindowKeys;
   const tick=(op,ref,props={})=>emit({op,ref,...props});
   const selectorParts = selector => selector.trim().split(/\s*>\s*|\s+(?![^\[]*\])/).filter(Boolean);
   function simpleMatch(node,s) {
@@ -62,6 +63,31 @@ export function runGeneratedWorker(program) {
   function eventOf(type,target,more={}) {
     return {type,target,...more,preventDefault(){this.defaultPrevented=true;},stopPropagation(){this.stopped=true;},stopImmediatePropagation(){this.stopped=true;this.immediate=true;}};
   }
+  // A dynamic list often renders onclick="removeTask(2)". Interpret only
+  // one named call with literal arguments or these event/element references.
+  function dynamicAction(code) {
+    const call=/^\s*(?:return\s+)?(?:window\.)?([$A-Z_a-z][$\w]*)\s*\(([\s\S]*)\)\s*;?\s*$/u.exec(String(code));
+    const unsupported=()=>{throw new Error('动态按钮请使用 addEventListener 或已声明的命名函数调用。');};
+    if(!call || call[2].length>1500 || call[1] in self || call[1] in Object.prototype)return unsupported;
+    const args=[], source=call[2].trim();
+    const token=/\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|this(?:\.(?:value|checked|parentElement|parentNode))?|event(?:\.target)?|true|false|null|[+-]?\d+(?:\.\d+)?)\s*(,|$)/gy;
+    while(token.lastIndex<source.length){
+      const match=token.exec(source);
+      if(!match || args.length>=12 || (match[2]===',' && token.lastIndex===source.length))return unsupported;
+      const value=match[1];
+      if(/^(?:this|event)(?:\.|$)/u.test(value))args.push({ref:value});
+      else if(value[0]==='"'||value[0]==="'")args.push({literal:value.slice(1,-1).replace(/\\(['"\\])/gu,'$1')});
+      else args.push({literal:value==='true'?true:value==='false'?false:value==='null'?null:Number(value)});
+    }
+    return function(event){
+      let fn=resolveAction(call[1]);
+      if(!fn && !builtinWindowKeys.has(call[1]) && Object.hasOwn(window,call[1]))fn=window[call[1]];
+      if(typeof fn!=='function')return unsupported();
+      const refs={this:this,'this.value':this.value,'this.checked':this.checked,'this.parentElement':this.parentElement,
+        'this.parentNode':this.parentNode,event,'event.target':event.target};
+      return fn.apply(this,args.map(arg=>arg.ref?refs[arg.ref]:arg.literal));
+    };
+  }
   class Element {
     constructor(tag,ref,attrs={},value='',checked=false) {
       this.tagName=tag.toUpperCase();this.ref=ref;this.attributes={...attrs};this._items=[];this.parentElement=null;
@@ -97,8 +123,19 @@ export function runGeneratedWorker(program) {
     get name(){return this.getAttribute('name')||'';} set name(v){this.setAttribute('name',v);}
     getAttribute(k){return Object.hasOwn(this.attributes,k)?this.attributes[k]:null;}
     hasAttribute(k){return Object.hasOwn(this.attributes,k);}
-    setAttribute(k,v){this.attributes[k]=String(v);tick('attr',this.ref,{key:k,value:String(v)});}
-    removeAttribute(k){delete this.attributes[k];tick('attr',this.ref,{key:k,value:null});}
+    setAttribute(k,v){
+      this.attributes[k]=String(v);
+      if(/^on/i.test(k)){
+        if(/^on(?:click|dblclick|input|change|submit|keydown|keyup|pointerdown|pointerup|focusin|focusout|reset|toggle)$/i.test(k))this[k.toLowerCase()]=dynamicAction(v);
+        return;
+      }
+      tick('attr',this.ref,{key:k,value:String(v)});
+    }
+    removeAttribute(k){
+      delete this.attributes[k];
+      if(/^on/i.test(k)){this[k.toLowerCase()]=null;return;}
+      tick('attr',this.ref,{key:k,value:null});
+    }
     querySelectorAll(s){return walk(this).filter(e=>matches(e,s));}
     querySelector(s){return this.querySelectorAll(s)[0]||null;}
     matches(s){return matches(this,s);}
@@ -139,7 +176,6 @@ export function runGeneratedWorker(program) {
       const node=document.createElement(name), params=token.slice(tag[0].length,-1);
       for(const match of params.matchAll(/([^\s=/"'<>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)){
         const key=match[1].toLowerCase(),value=decode(match[2]??match[3]??match[4]??'');
-        if(key.startsWith('on'))continue;
         node.setAttribute(key,value);if(key==='value')node._value=value;if(key==='checked')node._checked=true;
       }
       stack.at(-1).append(node);if(!voids.has(name)&&!token.endsWith('/>'))stack.push(node);
@@ -178,6 +214,7 @@ export function runGeneratedWorker(program) {
       storage=new Proxy(kv,{get:(o,k)=>k in o?o[k]:kv.getItem(k),set:(_,k,v)=>{kv.setItem(k,v);return true;},deleteProperty:(_,k)=>{kv.removeItem(k);return true;}});
       document={
         body:root,documentElement:root,readyState:'interactive',__ref:ref=>byRef.get(ref),
+        __resolveAction:lookup=>{if(typeof lookup==='function')resolveAction=lookup;},
         getElementById:id=>[root,...walk(root)].find(n=>n.id===id)||null,
         querySelectorAll:s=>[root,...walk(root)].filter(n=>matches(n,s)),querySelector(s){return this.querySelectorAll(s)[0]||null;},
         getElementsByClassName:c=>[root,...walk(root)].filter(n=>n.classList.contains(c)),
@@ -187,7 +224,7 @@ export function runGeneratedWorker(program) {
       window={document,appState,localStorage:storage,setTimeout:self.setTimeout.bind(self),clearTimeout:self.clearTimeout.bind(self),setInterval:self.setInterval.bind(self),clearInterval:self.clearInterval.bind(self),
         requestAnimationFrame:fn=>later(()=>fn(performance.now()),16),cancelAnimationFrame:self.clearTimeout.bind(self),
         addEventListener(t,f,opt){on(this,t,f,opt);},removeEventListener(t,f){off(this,t,f);}};
-      window.window=window;window.self=window;
+      window.window=window;window.self=window;builtinWindowKeys=new Set(Object.keys(window));
       program.call(window,document,window,storage,appState,window.requestAnimationFrame,window.cancelAnimationFrame);
       document.readyState='complete';fire(document,eventOf('DOMContentLoaded',document));fire(window,eventOf('DOMContentLoaded',document));fire(window,eventOf('load',window));
       later(()=>emit({op:'ready'}),0);

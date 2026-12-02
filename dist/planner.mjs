@@ -83,7 +83,7 @@ function validatePrompt(value) {
 const quoted = /[“「『《"'‘]([^”」』》"'’\n]+)[”」』》"'’]/u;
 const titleLead = /(?:标题|名称|名字)\s*(?:[修改调设换]?成|(?:设置|改|设|命名)?为|叫(?:作|做)?|[：:])\s*|(?:改名|更名|命名|名字叫|取名|起名)(?:为|成|叫|作)?\s*|(?:叫[做作]?)(?=[“「『《"'])\s*|\b(?:rename(?:\s+(?:it|the (?:app|board|list|project)))?(?:\s+to)?|(?:change|set)\s+(?:the )?(?:title|name)\s+to|call (?:it|this)|named|called|titled)\s+/iu;
 
-function parseTitle(prompt) {
+export function parseTitle(prompt) {
   const lead = titleLead.exec(prompt);
   if (!lead) return { prompt };
   const start = lead.index + lead[0].length;
@@ -153,7 +153,7 @@ function readToggles(prompt) {
   return changes;
 }
 
-function findAccent(prompt) {
+export function findAccent(prompt) {
   const hex = /#[\da-f]+/i.exec(prompt);
   if (hex) return cleanAccent(hex[0]);
   return palettes.find(([pattern]) => pattern.test(prompt))?.[1];

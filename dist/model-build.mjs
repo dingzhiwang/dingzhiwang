@@ -70,6 +70,11 @@ export async function buildModelVersion({prompt,previous,records,signal,generate
     signal.throwIfAborted();
     try {
       const html=normalizeHtml(candidate);
+      const scripts=[...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/giu)];
+      if(scripts.some(([,attrs])=>/\bsrc\s*=/iu.test(attrs)) &&
+        !scripts.some(([,attrs,body])=>!(/\bsrc\s*=/iu.test(attrs))&&body.trim())){
+        throw new Error('页面的脚本来自外部文件，导出后无法运行。请把交互代码内联到 HTML 的 script 标签里。');
+      }
       if(previous?.html===html) throw new Error('源码与上一版本相同');
       const titleMatch=/<title\b[^>]*>([^<]{1,160})<\/title>/iu.exec(html) || /<h1\b[^>]*>([^<]{1,160})<\/h1>/iu.exec(html);
       const title=(titleMatch?.[1]?.trim() || previous?.title || prompt).slice(0,60);

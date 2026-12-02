@@ -1,4 +1,5 @@
 import { runGeneratedWorker } from './generated-worker.mjs';
+import { runInteractionCheck } from './interaction-checks.mjs';
 
 const maxSource = 180000;
 export function normalizeGeneratedHtml(raw) {
@@ -14,7 +15,7 @@ export function normalizeGeneratedHtml(raw) {
 const scriptData = value => JSON.stringify(value).replace(/[<>&\u2028\u2029]/g,ch=>'\\u'+ch.charCodeAt(0).toString(16).padStart(4,'0'));
 const escape = value => value.replace(/[&<>"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
 
-function receiver(raw, workerSource, channel, checks) {
+function receiver(raw, workerSource, channel, checks, interaction, checkInteraction) {
   'use strict';
   const send=(event,extra={})=>parent.postMessage({channel,event,...extra},'*');
   const root=document.body.appendChild(document.createElement('div'));
@@ -131,6 +132,7 @@ function receiver(raw, workerSource, channel, checks) {
     checking=true;clearTimeout(timer);
     if(!visibleContent())throw new Error('页面缺少可见文字或交互控件。');
     for(let i=0;i<checks.length;i++){if(failed)return;await scenario(checks[i],i+1);}
+    if(interaction && !failed)await checkInteraction(root,interaction.kind,interaction.name);
     if(!failed){ready=true;send('ready');}
   }
   function apply(data){
@@ -144,7 +146,7 @@ function receiver(raw, workerSource, channel, checks) {
       if(!value || typeof value!=='object' || !value.storage || typeof value.storage!=='object' || Array.isArray(value.storage))return;
       const text=JSON.stringify(value);
       if(text.length>180000){fail('应用记录超过可保存容量。');return;}
-      if(!checks.length)send('state',{value:JSON.parse(text)});return;
+      if(!checks.length && !interaction)send('state',{value:JSON.parse(text)});return;
     }
     if(op==='create'){
       if(!Number.isSafeInteger(ref)||ref>=0||nodes.has(ref)||nodes.size>12000)throw new Error('页面节点超过限制。');
@@ -170,17 +172,34 @@ function receiver(raw, workerSource, channel, checks) {
     attrsFrom(parsed.body,root,true);copy(parsed.body,root,true);
     const scripts=Array.from(parsed.querySelectorAll('script')).filter(s=>!s.hasAttribute('src')&&(!s.type||/^(?:(?:text|application)\/javascript|module)$/i.test(s.type))).map(s=>s.textContent);
     const handlers=inline.map(({ref,event,code})=>'document.__ref('+ref+').addEventListener('+JSON.stringify(event)+',function(event){\n'+code+'\n});');
-    const body='('+workerSource+')(function(document,window,localStorage,appState,requestAnimationFrame,cancelAnimationFrame){\n'+scripts.join('\n;\n')+'\n;\n'+handlers.join('\n')+'\n});';
+    // A dynamic onclick="finish(3)" can refer to a function in the generated
+    // script's lexical scope. Bind only its declared names; dynamic attribute
+    // text itself is never compiled or attached to the native page.
+    const declarations=new Set(), reserved=new Set('arguments await break case catch class const continue debugger default delete do else enum eval export extends finally for function if implements import in instanceof interface let new null package private protected public return static super switch this throw true try typeof var void while with yield false'.split(' '));
+    for(const script of scripts){
+      const names=script.matchAll(/\bfunction\s+([$A-Z_a-z][$\w]*)\s*\(|\b(?:var|let|const)\s+([$A-Z_a-z][$\w]*)\s*=\s*(?:function\b|\([^)]{0,150}\)\s*=>|[$\w]+\s*=>)/g);
+      for(const entry of names){const name=entry[1]||entry[2];if(!reserved.has(name))declarations.add(name);}
+    }
+    const lookup=[...declarations].map(name=>'case '+JSON.stringify(name)+': return typeof '+name+'==="function"?'+name+':undefined;').join('\n');
+    const bindActions='document.__resolveAction(function(){switch(arguments[0]){'+lookup+'}});';
+    const body='('+workerSource+')(function(document,window,localStorage,appState,requestAnimationFrame,cancelAnimationFrame){\n'+bindActions+'\n'+scripts.join('\n;\n')+'\n;\n'+handlers.join('\n')+'\n});';
     const blob=URL.createObjectURL(new Blob([body],{type:'text/javascript'}));
     try{worker=new Worker(blob);}finally{URL.revokeObjectURL(blob);}
     worker.onerror=e=>{e.preventDefault();fail(e.message||'工作线程启动失败，请检查脚本语法。');};
     worker.onmessage=e=>{try {apply(e.data);if(checks.length&&checking&&e.data?.op==='property')window.dispatchEvent(new Event('looplane-render'));}catch(err){fail(err.message);}};
-    for(const type of events)root.addEventListener(type,e=>{
-      if(['submit','reset'].includes(type)||type==='click'&&e.target.closest('a'))e.preventDefault();
-      const ref=ids.get(e.target);if(!ref)return;
-      const event={key:e.key,code:e.code,button:e.button,ctrlKey:e.ctrlKey,metaKey:e.metaKey,shiftKey:e.shiftKey};
-      worker.postMessage({op:'event',type,ref,event,value:typeof e.target.value==='string'?e.target.value:undefined,checked:typeof e.target.checked==='boolean'?e.target.checked:undefined});
-    },true);
+    for(const type of events){
+      // Non-focusable boards leave the actual iframe body focused, outside
+      // the model's rendered container. Listen inside this document only.
+      const keyboard=type==='keydown'||type==='keyup';
+      (keyboard?document:root).addEventListener(type,e=>{
+        if(['submit','reset'].includes(type)||type==='click'&&e.target.closest('a'))e.preventDefault();
+        const ref=ids.get(e.target) || (keyboard?ids.get(root):null);
+        if(!ref)return;
+        const event={key:e.key,code:e.code,keyCode:e.keyCode,which:e.which,repeat:e.repeat,
+          button:e.button,ctrlKey:e.ctrlKey,metaKey:e.metaKey,altKey:e.altKey,shiftKey:e.shiftKey};
+        worker.postMessage({op:'event',type,ref,event,value:typeof e.target.value==='string'?e.target.value:undefined,checked:typeof e.target.checked==='boolean'?e.target.checked:undefined});
+      },true);
+    }
     worker.postMessage({op:'init',tree:tree(root),tags:[...tags],state});
     timer=setTimeout(()=>fail('应用脚本启动超时。'),4000);
   }
@@ -228,7 +247,7 @@ function wrapper(config) {
   iframe.srcdoc=config.inner;
 }
 
-export function compileGenerated(raw,{embedded=true,projectId='standalone',records=[],checks=[]}={}) {
+export function compileGenerated(raw,{embedded=true,projectId='standalone',records=[],checks=[],interaction=null}={}) {
   const html=normalizeGeneratedHtml(raw);
   if(!Array.isArray(checks)||checks.length>3)throw new Error('每次构建最多验证三个样例。');
   const cases=embedded?checks.map(test=>{
@@ -240,7 +259,8 @@ export function compileGenerated(raw,{embedded=true,projectId='standalone',recor
   const title=escape((/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1]||'生成的应用').trim().slice(0,90));
   const csp="default-src 'none'; script-src 'nonce-"+channel+"'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; font-src 'none'; worker-src blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'";
   const head='<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="'+csp+'"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title>';
-  const inner=head+'</head><body><script nonce="'+channel+'">('+receiver.toString()+')('+scriptData(html)+','+scriptData(runGeneratedWorker.toString())+','+scriptData(channel)+','+scriptData(cases)+');</script></body></html>';
+  const test=embedded && interaction?interaction:null;
+  const inner=head+'</head><body><script nonce="'+channel+'">('+receiver.toString()+')('+scriptData(html)+','+scriptData(runGeneratedWorker.toString())+','+scriptData(channel)+','+scriptData(cases)+','+scriptData(test)+','+(test?runInteractionCheck.toString():'null')+');</script></body></html>';
   const rows=Array.isArray(records)?records.filter(r=>r?.id==='app-state').slice(0,1):[];
   const snapshot=[...html+JSON.stringify(rows)].reduce((n,c)=>Math.imul(n^c.charCodeAt(0),16777619),2166136261)>>>0;
   const config={inner,channel,snapshot,embedded:!!embedded,projectId:String(projectId).slice(0,180),records:rows};

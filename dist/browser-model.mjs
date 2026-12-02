@@ -30,11 +30,22 @@ export async function checkBrowserModelSupport() {
   }
 }
 
-function requestData({prompt, previousHtml = '', repairNote = ''}) {
+function requestData({prompt, previousHtml = '', repairNote = '', component}) {
   if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('请先填写需要生成的应用。');
   if (prompt.length > 3000 || typeof previousHtml !== 'string' || previousHtml.length > 15500 ||
     typeof repairNote !== 'string' || repairNote.length > 2000) {
     throw new Error('指令或历史代码超过此小模型的上下文容量。请缩短需求，或换用上下文更长的本机模型。');
+  }
+  if (component) {
+    const game=component.kind==='2048';
+    const fields=game?'title, accent, theme, instructions':'title, accent, theme, placeholder, addLabel, emptyText, initialTasks';
+    const features=game?'a classic 4 by 4 2048 game with arrow keys, four buttons, merges, score, best score, restart and resume':
+      'a persistent todo list with add, complete, uncomplete, delete and filters';
+    return [
+      {role:'system',content:'You configure '+features+'. Output only a single JSON object. Use the language of the request. Allowed fields: '+fields+
+        '. theme is "light" or "dark". accent is a six-digit hex color. All other fields are short strings, except initialTasks is a list of strings. Use no sample tasks unless the user asks. Preserve existing settings unless asked to change them. For requested features outside this component, reply {"freeform":true}.'},
+      {role:'user',content:'Existing settings: '+JSON.stringify(component.config)+'\nRequest: '+prompt+(repairNote?'\n'+repairNote:'')}
+    ];
   }
   const wantsStorage = /持久|保存|刷新|存储|记住|persist|storage|save|appState/iu.test(prompt + previousHtml);
   const storage = wantsStorage ? ' For persistent data use window.appState.load() and window.appState.save(value).' : '';
@@ -64,9 +75,9 @@ function readHtml(output) {
 function aborted() { return new DOMException('已取消本轮浏览器推理。', 'AbortError'); }
 let worker, busy = false;
 
-export async function browserCodeModel({prompt, previousHtml, signal, onProgress = () => {}, repairNote} = {}) {
+export async function browserCodeModel({prompt, previousHtml, signal, onProgress = () => {}, repairNote,component} = {}) {
   if (signal?.aborted) throw aborted();
-  const messages = requestData({prompt,previousHtml,repairNote});
+  const messages = requestData({prompt,previousHtml,repairNote,component});
   if (busy) throw new Error('浏览器模型正处理另一条需求，请等待完成或取消。');
   busy = true;
   let cancelSupport;
@@ -101,7 +112,7 @@ export async function browserCodeModel({prompt, previousHtml, signal, onProgress
         else if (data.type === 'result') { cleanup(); resolve(data.html); }
         else if (data.type === 'error') stop(new Error(data.message));
       };
-      try {instance.postMessage({type:'generate',messages});} catch (error) {stop(error);}
+      try {instance.postMessage({type:'generate',messages,format:component?'component':'html'});} catch (error) {stop(error);}
     });
   } finally {
     if (cancelSupport) signal.removeEventListener('abort', cancelSupport);
@@ -126,7 +137,7 @@ function modelLoadProgress(item) {
 }
 
 let engine;
-async function runInference(messages) {
+async function runInference(messages,format) {
   const send = value => postMessage({type:'progress',value});
   if (!engine) {
     send({phase:'download',progress:0,text:'正在加载浏览器推理运行库'});
@@ -138,9 +149,10 @@ async function runInference(messages) {
     });
     await engine.reload(MODEL);
   }
-  send({phase:'generate',progress:null,text:'模型正在本机编写 HTML',characters:0});
+  const component=format==='component';
+  send({phase:'generate',progress:null,text:component?'模型正在解析应用配置':'模型正在本机编写 HTML',characters:0});
   const stream = await engine.chat.completions.create({
-    messages, temperature:0.15, top_p:0.9, max_tokens:2100, stream:true
+    messages, temperature:component?0:0.15, top_p:0.9, max_tokens:component?450:2100, stream:true
   });
   let output = '', lastUpdate = 0, complete = false;
   for await (const part of stream) {
@@ -151,13 +163,13 @@ async function runInference(messages) {
     }
     if (!complete && /<\/html\s*>/iu.test(output)) { complete = true; engine.interruptGenerate(); }
   }
-  return readHtml(output);
+  return component ? output.trim() : readHtml(output);
 }
 
 if (typeof DedicatedWorkerGlobalScope !== 'undefined' && globalThis instanceof DedicatedWorkerGlobalScope) {
   globalThis.onmessage = async ({data}) => {
     if (data?.type !== 'generate') return;
-    try { postMessage({type:'result',html:await runInference(data.messages)}); }
+    try { postMessage({type:'result',html:await runInference(data.messages,data.format)}); }
     catch (error) {
       const detail = String(error?.message || error || '').slice(0,240);
       postMessage({type:'error',message:'本机模型未完成生成。请检查模型下载网络、可用 GPU 内存及输入长度。' + (detail ? ' ' + detail : '')});
