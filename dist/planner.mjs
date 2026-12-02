@@ -1,4 +1,5 @@
 import { classifyIntent } from './intent-model.mjs';
+import { readPriorityRequest } from './task-priority.mjs';
 
 const defaults = {
   reading: { title: '周末书架', accent: '#315f50', lanes: ['想读', '在读', '读完'] },
@@ -55,7 +56,7 @@ export function normalizeSpec(value) {
   const spec = seedSpec(value.kind);
   if (value.title !== undefined) spec.title = cleanText(value.title, 60, '标题');
   if (value.accent !== undefined) spec.accent = cleanAccent(value.accent);
-  for (const field of ['search', 'stats', 'dark']) {
+  for (const field of spec.kind==='board' ? ['search','stats','dark','priority'] : ['search','stats','dark']) {
     if (value[field] === undefined) continue;
     if (typeof value[field] !== 'boolean') throw new Error('功能开关格式有误。');
     spec[field] = value[field];
@@ -171,7 +172,7 @@ function detectKind(prompt) {
 const kindHint = '可以创建阅读书单、任务看板或费用台账，例如“做一个费用台账”。';
 const editHint = '可以调整标题、主题色、深浅模式、搜索、统计和状态分组，例如“改成深色，关闭统计”。';
 
-function describe(spec, previous, engine) {
+function describe(spec, previous, engine,checkPriority=false) {
   const steps = [];
   if (previous?.kind !== spec.kind) steps.push('生成' + names[spec.kind] + '的数据字段和交互页面');
   if (spec.title !== previous?.title) steps.push('应用标题为「' + spec.title + '」');
@@ -180,6 +181,8 @@ function describe(spec, previous, engine) {
   for (const [key, label] of [['search', '搜索'], ['stats', '统计'], ['dark', '深色模式']]) {
     if (spec[key] !== previous?.[key]) steps.push((spec[key] ? '开启' : '关闭') + label);
   }
+  if (spec.kind==='board' && Boolean(spec.priority)!==Boolean(previous?.priority)) steps.push((spec.priority?'开启':'关闭')+'任务优先级');
+  else if(spec.kind==='board' && checkPriority)steps.push(spec.priority?'核对每条任务的优先级选择':'核对任务优先级控件已隐藏');
   if (!steps.length) throw new Error('当前版本已经使用这些设置。' + editHint);
   return { spec, steps, engine };
 }
@@ -189,7 +192,7 @@ function describe(spec, previous, engine) {
 const unavailable = {
   all: /登录(?:系统|功能)?|注册|聊天机器人|云(?:端)?同步|(?:实时|跨设备)同步|(?:邮件|邮箱|短信|微信)(?:邀请|提醒|通知|验证)|邀请(?:成员|同事)|多人(?:同时)?协作|权限(?:控制|管理)|批量(?:导入|编辑|删除)|拖拽|拖动|扫码|二维码|图表|折线图|柱状图|饼图|\b(?:authentication|cloud sync|multiplayer|chatbot|login|registration|collaboration|drag.and.drop|push notifications?|bulk import|charts?)\b/giu,
   reading: /页码|页数|第[多少几\d一二三四五六七八九十]+[章页]|哪一页|章节|\b(?:pages?|chapters?)\b/giu,
-  board: /负责人|截止日期|优先级|到期提醒|\b(?:owners?|deadlines?|priorit(?:y|ies)|due dates?)\b/giu,
+  board: /负责人|截止日期|到期提醒|\b(?:owners?|deadlines?|due dates?)\b/giu,
   ledger: /余额|还剩多少钱|(?:登记|记录|统计|计算|录入|查看|添加)(?:每笔|每月|全部|每一笔|我的)?收入|收入和支出|多币种|汇率|\b(?:balance|incomes?|exchange rates?)\b/giu
 };
 
@@ -214,6 +217,7 @@ function ensureSupported(prompt, kind) {
     const op = addOperation.exec(part);
     if (!op || /(?:不要|不用|无需|不需要|without|do not|don't)\s*$/iu.test(part.slice(0, op.index))) continue;
     for (const item of op[1].split(/以及|和|\s+and\s+/iu)) {
+      if (kind==='board' && readPriorityRequest(item)!==undefined) continue;
       if (!knownFeatures.test(item) && !findAccent(item) && !/^[\s。.!?]*$/u.test(item)) refuse(item.trim());
     }
   }
@@ -244,10 +248,12 @@ export function planLocal(input, previous = null) {
     }
   }
   if (!kind) throw new Error(kindHint);
+  const priority=readPriorityRequest(prompt);
+  if(kind==='board' && priority!==undefined)changes.priority=priority;
   ensureSupported(prompt, kind);
   if (current?.kind === kind && Object.keys(changes).length === 0) throw new Error(editHint);
   const base = current?.kind === kind ? current : seedSpec(kind);
-  return describe(normalizeSpec({ ...base, ...changes }), current, engine);
+  return describe(normalizeSpec({ ...base, ...changes }), current, engine,priority!==undefined);
 }
 
 const modelInstruction = [
@@ -257,7 +263,7 @@ const modelInstruction = [
   'For supported requests choose the kind and return changes containing only the fields explicitly requested.',
   'For edits preserve the current kind unless a different app type is explicitly requested.',
   'title is plain text; accent must be a hex color; lanes are 2-5 distinct plain-text labels.',
-  'search, stats and dark are boolean. Reflect the user language and preserve the spelling of requested names.'
+  'search, stats, dark and board task priority are boolean. Reflect the user language and preserve the spelling of requested names.'
 ].join(' ');
 
 const modelResponse = {
@@ -269,7 +275,7 @@ const modelResponse = {
       type: 'object',
       properties: {
         title: { type: 'string' }, accent: { type: 'string' },
-        search: { type: 'boolean' }, stats: { type: 'boolean' }, dark: { type: 'boolean' },
+        search: { type: 'boolean' }, stats: { type: 'boolean' }, dark: { type: 'boolean' }, priority: { type: 'boolean' },
         lanes: { type: 'array', items: { type: 'string' } }
       },
       additionalProperties: false
@@ -299,9 +305,14 @@ async function nativeResult(prompt, previous) {
     if (value.supported !== true || !Object.hasOwn(defaults, value.kind)) return null;
     if (!value.changes || typeof value.changes !== 'object' || Array.isArray(value.changes)) return null;
     const base = previous?.kind === value.kind ? previous : seedSpec(value.kind);
+    if(value.kind==='board'){
+      const priority=readPriorityRequest(parseLanes(parseTitle(prompt).prompt).prompt);
+      if(priority!==undefined)value.changes.priority=priority;
+      else delete value.changes.priority;
+    }
     const allowed = modelResponse.properties.changes.properties;
     if (Object.keys(value.changes).some(field => !Object.hasOwn(allowed, field))) return null;
-    return describe(normalizeSpec({ ...base, ...value.changes }), previous, '设备端语言模型');
+    return describe(normalizeSpec({ ...base, ...value.changes }), previous, '设备端语言模型',Object.hasOwn(value.changes,'priority'));
   } catch {
     // A missing model, timeout or invalid result must not prevent offline editing.
     return null;

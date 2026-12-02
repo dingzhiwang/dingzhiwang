@@ -50,6 +50,11 @@ function cleanRecords(input, spec) {
       row.date = typeof raw.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.date) ? raw.date : '';
     } else {
       row.byline = text(raw.byline, 180);
+      if (spec.kind==='board' && (spec.priority || raw.priority!==undefined)) {
+        const value=text(raw.priority,20).toLowerCase();
+        row.priority=['高','高优先级','high'].includes(value) ? 'high' :
+          ['低','低优先级','low'].includes(value) ? 'low' : 'medium';
+      }
     }
     unique.add(id);
     rows.push(row);
@@ -65,6 +70,7 @@ function cleanSpec(input) {
     .map(lane => lane.trim().slice(0, 22)))].slice(0, 5) : [];
   return {
     kind: input.kind,
+    ...(input.kind==='board' && input.priority===true ? {priority:true} : {}),
     title: typeof input.title === 'string' && input.title.trim() ? input.title.trim().slice(0, 90) : defaults.title,
     accent: typeof input.accent === 'string' && /^#[\da-f]{6}$/i.test(input.accent) ? input.accent : defaults.accent,
     lanes: lanes.length >= 2 ? lanes : defaults.lanes,
@@ -90,13 +96,13 @@ main{max-width:1110px;margin:auto;padding:clamp(18px,4vw,45px)}.mast{display:fle
 .primary{background:var(--accent);color:var(--on-tone);border-radius:7px;padding:7px 12px;font-size:.875rem;font-weight:650}.hero{overflow:hidden;isolation:isolate;position:relative;background:var(--tint);border:1px solid color-mix(in srgb,var(--strong) 18%,transparent);border-radius:12px;padding:21px clamp(17px,4vw,42px);display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:138px}.hero-copy{position:relative;z-index:1;min-width:0}.hero h1{margin:0;font:600 clamp(32px,6vw,65px)/1.18 "Songti SC","STSong","Noto Serif CJK SC",Georgia,serif;color:var(--strong);letter-spacing:-.045em;overflow-wrap:anywhere}.hero p{margin:10px 0 0;font-size:.9rem;color:var(--muted)}.hero-art{flex-shrink:0;width:125px;height:103px;position:relative;transform:rotate(-7deg);opacity:.9;color:var(--strong);pointer-events:none}.hero-art svg{width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:1.2;stroke-linejoin:round;stroke-linecap:round}
 .tools{display:flex;align-items:center;justify-content:space-between;gap:9px;margin:22px 0 14px;flex-wrap:wrap}.filters{display:flex;align-items:center;gap:3px;flex-wrap:wrap}.filter{border-radius:999px;padding:5px 10px;color:var(--muted);font-size:.875rem;white-space:nowrap}.filter[aria-pressed="true"]{background:var(--strong);color:var(--paper)}.search{background:var(--card);border:1px solid var(--line);padding:5px 8px;border-radius:7px;color:var(--muted);max-width:100%;width:157px}.search .icon{width:15px;height:15px}.search input{border:0;outline:none;background:transparent;min-width:0;width:100%;font-size:.85rem}.search:focus-within{outline:2px solid var(--strong)}.section-title{font-size:1rem;margin:0}.gallery{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(8px,2vw,20px)}
 .book{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden;min-width:0}.book-open{display:block;text-align:left;width:100%;padding:0}.jacket{isolation:isolate;overflow:hidden;position:relative;display:flex;flex-direction:column;justify-content:center;min-height:108px;padding:18px 13% 18px 16%;background:var(--cover);color:var(--type);border-bottom:1px solid var(--line)}.jacket:before{content:"";position:absolute;inset:0 auto 0 0;width:8%;background:linear-gradient(90deg,#0002,transparent 45%,#0002 62%,transparent 80%);border-right:1px solid #0002}.jacket:after{content:"";position:absolute;width:85px;height:85px;border:1px solid currentColor;opacity:.28;right:-25px;bottom:-40px;z-index:-1;box-shadow:0 0 0 8px var(--cover),0 0 0 9px currentColor,0 0 0 17px var(--cover),0 0 0 18px currentColor,0 0 0 26px var(--cover),0 0 0 27px currentColor}.cover-0{--cover:#cfbd99;--type:#363e35}.cover-1{--cover:#476557;--type:#f7eecb}.cover-2{--cover:#c18166;--type:#302c27}.cover-3{--cover:#7e9397;--type:#152e37}.cover-4{--cover:#7b6b87;--type:#fff0d7}.cover-0:after{transform:rotate(40deg)}.cover-1:after,.cover-3:after{border-radius:50%}.cover-title{font:650 clamp(15px,3vw,31px)/1.25 "Songti SC","STSong",Georgia,serif;letter-spacing:.02em;overflow-wrap:anywhere}.cover-author{font-size:.75rem;line-height:1.3;margin-top:7px;overflow-wrap:anywhere}.book-info{padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:4px}.stage{max-width:100%;background:var(--tint);color:var(--strong);padding:4px 3px;border:1px solid var(--line);border-radius:5px;font-size:.8125rem}.remove{min-width:29px;min-height:30px;display:inline-grid;place-items:center;color:var(--muted);padding:4px;border-radius:5px}.remove:hover{background:var(--soft)}.remove .icon{width:15px;height:15px}
-.board{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:10px;align-items:start}.lane{background:var(--soft);border-radius:9px;padding:10px;min-height:130px}.lane h2{font-size:.92rem;display:flex;align-items:center;justify-content:space-between;gap:5px;margin:0 0 8px;overflow-wrap:anywhere}.count{font-weight:500;color:var(--muted);font-size:.8rem}.task{padding:10px;background:var(--card);border:1px solid var(--line);border-radius:7px;margin-bottom:7px}.task:last-child{margin-bottom:0}.edit{display:block;font-size:.96rem;font-weight:650;text-align:left;padding:0;overflow-wrap:anywhere}.task p{font-size:.84rem;color:var(--muted);margin:5px 0 9px;overflow-wrap:anywhere}.task-actions{display:flex;align-items:center;justify-content:space-between;gap:4px}.lane-empty,.empty{font-size:.9rem;color:var(--muted)}.empty{padding:28px 10px;text-align:center;grid-column:1/-1;border:1px dashed var(--line);border-radius:8px}
+.board{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:10px;align-items:start}.lane{background:var(--soft);border-radius:9px;padding:10px;min-height:130px}.lane h2{font-size:.92rem;display:flex;align-items:center;justify-content:space-between;gap:5px;margin:0 0 8px;overflow-wrap:anywhere}.count{font-weight:500;color:var(--muted);font-size:.8rem}.task{padding:10px;background:var(--card);border:1px solid var(--line);border-radius:7px;margin-bottom:7px}.task:last-child{margin-bottom:0}.edit{display:block;font-size:.96rem;font-weight:650;text-align:left;padding:0;overflow-wrap:anywhere}.task p{font-size:.84rem;color:var(--muted);margin:5px 0 9px;overflow-wrap:anywhere}.task-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px}.lane-empty,.empty{font-size:.9rem;color:var(--muted)}.empty{padding:28px 10px;text-align:center;grid-column:1/-1;border:1px dashed var(--line);border-radius:8px}
 .ledger{display:grid;gap:7px}.entry{display:flex;align-items:center;gap:12px;background:var(--card);padding:11px 13px;border:1px solid var(--line);border-radius:8px}.entry .tile-stamp{color:var(--strong);background:var(--tint);border-radius:10px;justify-content:center;min-width:38px;height:38px}.entry-copy{flex:1;min-width:0}.meta{font-size:.8rem;color:var(--muted);margin-top:2px}.money{white-space:nowrap;font:650 1rem/1.2 "Inter",system-ui,sans-serif;font-variant-numeric:tabular-nums}
 dialog{color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:0;width:min(380px,calc(100% - 30px));max-height:calc(100% - 20px);box-shadow:0 16px 60px #18221e38}dialog::backdrop{background:#16231d6b}form{padding:20px;display:grid;gap:12px}form h2{font-size:1.15rem;margin:0}label.field{display:grid;gap:4px;font-size:.875rem;font-weight:600}label.field input,label.field select{width:100%;min-width:0;border-radius:6px;border:1px solid var(--line);background:var(--paper);color:var(--ink);padding:7px 9px}form footer{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-top:4px}.secondary{border-radius:6px;border:1px solid var(--line);padding:6px 12px;font-size:.88rem}.notice{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);max-width:90%;width:max-content;padding:8px 13px;z-index:2;background:var(--ink);color:var(--paper);border-radius:7px;font-size:.85rem}.notice:empty{display:none}.notice button{color:inherit;text-decoration:underline;margin-left:10px}
 @media(max-width:600px){main{padding:16px}.board{grid-template-columns:1fr}.lane{min-height:50px}.hero-art{width:85px;height:75px}.hero{min-height:115px}.book-info{padding:7px 5px}.gallery{gap:7px}.jacket{min-height:95px}.tools{margin-top:16px}.search{width:142px}.entry{gap:7px}}@media(max-width:460px){.gallery{grid-template-columns:repeat(2,minmax(0,1fr))}.hero{padding:16px}.hero h1{font-size:34px}.search{width:100%}.mast{margin-bottom:12px}.jacket{min-height:105px}.cover-title{font-size:20px}.entry .tile-stamp{display:none}}@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
 `;
 
-function mount(data, createCustomView) {
+function mount(data, createCustomView, checkBoard) {
   'use strict';
   const { spec, embedded, projectId, snapshot } = data;
   const kind = spec.kind;
@@ -152,7 +158,7 @@ function mount(data, createCustomView) {
     if (undo) notice.append(button('撤销', '', undo));
     noticeTimer = setTimeout(() => notice.replaceChildren(), undo ? 6500 : 3500);
   }
-  if (!embedded) {
+  if (!embedded && !checkBoard) {
     try {
       const value = localStorage.getItem(storageKey);
       if (value !== null) {
@@ -161,8 +167,11 @@ function mount(data, createCustomView) {
       }
     } catch { tell('此浏览器无法读取本地记录。'); }
   }
+  let verificationSnapshot;
   function save() {
-    if (embedded) {
+    if (checkBoard) {
+      verificationSnapshot=JSON.stringify(records);
+    } else if (embedded) {
       parent.postMessage({ type: 'looplane:records', projectId, records }, '*');
     } else {
       try { localStorage.setItem(storageKey, JSON.stringify(records)); }
@@ -214,6 +223,8 @@ function mount(data, createCustomView) {
   document.body.append(dialog);
   let previousFocus;
   dialog.addEventListener('close', () => {
+    // A queued close event can arrive after the user has started typing outside this preview.
+    if(document.hasFocus?.()===false)return;
     const target = previousFocus?.isConnected ? previousFocus : add;
     target.focus();
   });
@@ -270,14 +281,31 @@ function mount(data, createCustomView) {
   }
   function taskCard(row) {
     const card = el('article', 'task');
+    card.dataset.taskId=row.id;
     const title = button(row.title, 'edit', () => openForm(row));
     title.setAttribute('aria-label', '编辑' + row.title);
     card.append(title);
     if (row.byline) card.append(el('p', '', row.byline));
     const actions = el('div', 'task-actions');
-    actions.append(stageSelect(row), removeButton(row));
+    actions.append(stageSelect(row));
+    if(spec.priority){
+      const select=prioritySelect(row.priority);
+      select.setAttribute('data-task-priority','');
+      select.setAttribute('aria-label',row.title+'的优先级');
+      select.addEventListener('change',()=>{row.priority=select.value;save();});
+      actions.append(select);
+    }
+    actions.append(removeButton(row));
     card.append(actions);
     return card;
+  }
+  function prioritySelect(value) {
+    const select=el('select','stage');
+    for(const [key,label] of [['high','高优先级'],['medium','中优先级'],['low','低优先级']]){
+      const option=el('option','',label);option.value=key;select.append(option);
+    }
+    select.value=value || 'medium';
+    return select;
   }
   function entry(row) {
     const card = el('article', 'entry');
@@ -372,10 +400,17 @@ function mount(data, createCustomView) {
       const stage = field(labels.group, el('select'));
       spec.lanes.forEach((lane,i) => { const opt = el('option', '', lane); opt.value = String(i); stage.append(opt); });
       stage.value = String(row?.stage ?? Math.max(0, filter));
+      let priority;
+      if(kind==='board' && spec.priority){
+        priority=field('优先级',prioritySelect(row?.priority));
+        priority.id='boardTaskPriority';
+        priority.setAttribute('aria-label','优先级');
+      }
       collect = () => {
         const value = title.value.trim();
         if (!value) { title.setCustomValidity('请输入' + labels.field); title.reportValidity(); return null; }
         const result = { title: value, stage: Number(stage.value) };
+        if(kind==='board' && (priority || row?.priority)) result.priority=priority?.value ?? row.priority;
         if (kind === 'ledger') { result.amount = Number(amount.value); result.date = date.value; }
         else result.byline = byline.value.trim();
         return result;
@@ -406,17 +441,80 @@ function mount(data, createCustomView) {
     dialog.append(form); dialog.showModal(); firstField.focus();
   }
   render();
+  if(checkBoard){
+    try {
+      checkBoard(data.interaction,()=>{
+        if(!verificationSnapshot)throw new Error('操作后没有保存记录');
+        records=cleanRecords(JSON.parse(verificationSnapshot),spec);
+        render();
+        return records;
+      });
+    }catch(error){
+      parent.postMessage({type:'looplane:error',projectId,message:'任务看板交互验收失败：'+error.message},'*');
+      return;
+    }
+  }
   if (embedded) parent.postMessage({ type: 'looplane:ready', projectId }, '*');
+}
+
+function checkBoardPriority(mode,reload) {
+  const assert=(value,reason)=>{if(!value)throw new Error(reason);};
+  const enabled=mode==='priority';
+  const find=(id,sub)=>document.querySelector('article[data-task-id="'+id+'"] '+sub);
+  const dialog=document.querySelector('dialog');
+  const usable=node=>node && !node.disabled && node.getClientRects().length>0 && getComputedStyle(node).visibility==='visible';
+  const taskForm=()=>{
+    const select=dialog.querySelector('#boardTaskPriority');
+    assert(Boolean(select)===enabled,'表单优先级开关未生效');
+    if(select)assert(usable(select) && select.getAttribute('aria-label')==='优先级','表单优先级不可操作或缺少可访问名称');
+    return select;
+  };
+  const priorityAt=id=>find(id,'select[data-task-priority]');
+  const edit=id=>find(id,'.edit').click();
+  const submit=()=>dialog.querySelector('footer .primary').click();
+  assert(Boolean(priorityAt('check-a'))===enabled,'卡片优先级开关未生效');
+  if(enabled)assert(usable(priorityAt('check-a')) && priorityAt('check-a').value==='medium' && priorityAt('check-b').value==='low','旧任务优先级未恢复或不可操作');
+  document.querySelector('.mast .primary').click();
+  dialog.querySelector('input').value='新验收任务';
+  const create=taskForm();
+  if(enabled){
+    assert(create.value==='medium' && Array.from(create.options,o=>o.value).sort().join(',')==='high,low,medium','新增需要高、中、低三级，默认中');
+    create.value='high';
+  }
+  submit();
+  let rows=reload();
+  const added=rows.find(row=>row.title==='新验收任务');
+  assert(rows.length===3 && added && (!enabled||added.priority==='high'),'新增选择没有保存');
+  edit('check-b');
+  const change=taskForm();
+  if(enabled){assert(change.value==='low','编辑未载入原优先级');change.value='high';}
+  dialog.querySelector('input').value='修改后任务';
+  submit();
+  rows=reload();
+  const updated=rows.find(row=>row.id==='check-b');
+  assert(updated.title==='修改后任务' && updated.stage===1 && updated.priority===(enabled?'high':'low'),'编辑或隐藏时丢失原数据');
+  if(enabled){
+    const select=priorityAt(added.id);
+    assert(select.value==='high' && priorityAt('check-b').value==='high','重新载入后卡片值不一致');
+    select.value='low';select.dispatchEvent(new Event('change',{bubbles:true}));
+    rows=reload();
+    assert(priorityAt(added.id).value==='low' && rows.find(r=>r.id===added.id).priority==='low' && priorityAt('check-b').value==='high','卡片逐条修改没有独立保存');
+  }
 }
 
 export function compile(input, options = {}) {
   const spec = cleanSpec(input);
+  const interaction=options.interaction;
+  if(spec.kind==='board' && options.embedded && interaction?.kind==='board' && ['priority','no-priority'].includes(interaction.name)){
+    const fixtures=[{id:'check-a',title:'同名任务',stage:0},{id:'check-b',title:'同名任务',stage:1,priority:'low'}];
+    return renderDocument(spec,{...options,boardCheck:interaction.name},fixtures,cleanRecords);
+  }
   const initial = options.records == null ? seedRecords(spec.kind) : options.records;
   return renderDocument(spec, options, initial, cleanRecords);
 }
 
 // Both compilers produce the same standalone shell and sandbox callback protocol.
-export function renderDocument(spec, { embedded = false, projectId = 'standalone' } = {}, input, normalize, customView = null, extraCSS = '') {
+export function renderDocument(spec, { embedded = false, projectId = 'standalone',boardCheck } = {}, input, normalize, customView = null, extraCSS = '') {
   const initial = normalize(input, spec);
   const snapshot = Array.from(JSON.stringify(initial)).reduce((sum, char) => Math.imul(sum ^ char.codePointAt(0), 16777619), 2166136261) >>> 0;
   const project = String(projectId).slice(0, 180);
@@ -427,12 +525,12 @@ export function renderDocument(spec, { embedded = false, projectId = 'standalone
   });
   const lightText = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2] < 0.179;
   const vars = ':root{--tone:' + spec.accent + ';--on-tone:' + (lightText ? '#fff' : '#101510') + ';--cols:' + (spec.lanes?.length || 1) + '}';
-  const config = encode({ spec, records: initial, embedded: Boolean(embedded), projectId: project, snapshot });
+  const config = encode({ spec, records: initial, embedded: Boolean(embedded), projectId: project, snapshot,interaction:boardCheck });
   return `<!doctype html>
 <html lang="zh-CN" class="${spec.dark ? 'dark' : 'light'}"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'none'; img-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(spec.title)}</title>
 <style nonce="${nonce}">${vars}${styles}${extraCSS}</style></head><body><main></main>
 <script nonce="${nonce}">const cleanRecords = ${normalize.toString()};
-(${mount.toString()})(${config}, ${customView?.toString() || 'null'});</script></body></html>`;
+(${mount.toString()})(${config}, ${customView?.toString() || 'null'}, ${boardCheck?checkBoardPriority.toString():'null'});</script></body></html>`;
 }

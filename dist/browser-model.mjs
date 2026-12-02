@@ -38,12 +38,13 @@ function requestData({prompt, previousHtml = '', repairNote = '', component}) {
   }
   if (component) {
     const game=component.kind==='2048';
-    const fields=game?'title, accent, theme, instructions':'title, accent, theme, placeholder, addLabel, emptyText, initialTasks';
+    const fields=game?'title, accent, theme, instructions':'title, accent, theme, placeholder, addLabel, emptyText, initialTasks, priority';
     const features=game?'a classic 4 by 4 2048 game with arrow keys, four buttons, merges, score, best score, restart and resume':
-      'a persistent todo list with add, complete, uncomplete, delete and filters';
+      'a persistent todo list with add, complete, uncomplete, delete, completion filters and optional editable high/medium/low task priority';
     return [
       {role:'system',content:'You configure '+features+'. Output only a single JSON object. Use the language of the request. Allowed fields: '+fields+
-        '. theme is "light" or "dark". accent is a six-digit hex color. All other fields are short strings, except initialTasks is a list of strings. Use no sample tasks unless the user asks. Preserve existing settings unless asked to change them. For requested features outside this component, reply {"freeform":true}.'},
+        '. theme is "light" or "dark". accent is a six-digit hex color. '+(game?'':'priority is a boolean. ')+
+        'Text fields are short strings; initialTasks is a list of strings. Use no sample tasks unless the user asks. Preserve existing settings unless asked to change them. For requested features outside this component, reply {"freeform":true}.'},
       {role:'user',content:'Existing settings: '+JSON.stringify(component.config)+'\nRequest: '+prompt+(repairNote?'\n'+repairNote:'')}
     ];
   }

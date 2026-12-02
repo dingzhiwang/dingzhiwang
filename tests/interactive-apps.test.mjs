@@ -37,3 +37,8 @@ test('an external-script-only page returns to the model for repair before publis
   const out=await buildModelVersion(base);
   assert.ok(out.verified);assert.equal(calls.length,2);assert.match(calls[1].repairNote,/内联/u);
 });
+test('a generic legacy title can recover the task component across consecutive short feedback',()=>{
+  const previous={kind:'generated',title:'小工具',html:'<h1>小工具</h1>'};
+  const history=['做个任务清单','还是没看到'].map(text=>({role:'user',text}));
+  assert.equal(componentForRequest('再试一次',previous,history),'tasks');
+});

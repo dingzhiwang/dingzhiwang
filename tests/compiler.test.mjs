@@ -6,6 +6,29 @@ import { runDocument } from './support/export-runtime.mjs';
 
 const runExport = (spec, options, storage) => runDocument(compile, spec, options, storage);
 
+test('board priority can be created, edited and hidden while stage and identity remain stable',()=>{
+  const spec={kind:'board',priority:true}, rows=[
+    {id:'a',title:'同名',stage:0},{id:'b',title:'同名',stage:1,priority:'高'}
+  ];
+  const app=runExport(spec,{records:rows,embedded:true});
+  const selects=app.all(n=>n.attributes['data-task-priority']!==undefined);
+  assert.deepEqual(selects.map(n=>n.value),['medium','high']);
+  selects[0].value='low';selects[0].fire('change');
+  app.primary()[0].fire('click');
+  app.fillAndSave({任务名称:'第三条',优先级:'high',阶段:'2'});
+  app.labeled('编辑第三条').fire('click');
+  app.fillAndSave({优先级:'low'});
+  const stored=app.messages.at(-1).msg.records;
+  assert.deepEqual(stored.map(t=>[t.title,t.priority,t.stage]),[['第三条','low',2],['同名','low',0],['同名','high',1]]);
+  const hidden=runExport({kind:'board'},{records:stored,embedded:true});
+  assert.equal(hidden.labeled('第三条的优先级'),undefined);
+  hidden.labeled('编辑第三条').fire('click');hidden.fillAndSave({任务名称:'交付'});
+  const restored=runExport(spec,{records:hidden.messages.at(-1).msg.records,embedded:true});
+  assert.equal(restored.labeled('交付的优先级').value,'low');
+  const ordinary=compile(spec,{embedded:true});
+  assert.doesNotMatch(ordinary,/function checkBoardPriority|新验收任务/);
+});
+
 test('reading app adds, filters, changes status, removes and undoes through generated controls', () => {
   const storage = new Map();
   const app = runExport({ kind: 'reading', title: '读书 & 旅行' }, { embedded: true, projectId: 'shelf' }, storage);

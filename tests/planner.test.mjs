@@ -2,6 +2,25 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeSpec, plan, planLocal, seedSpec } from '../dist/planner.mjs';
 
+test('legacy boards can opt into task priority, keep it through unrelated edits, and turn it off',async()=>{
+  const original=seedSpec('board');
+  assert.equal(original.priority,undefined);
+  const enabled=planLocal('给看板上的每条任务增加高、中、低优先级',original);
+  assert.equal(enabled.spec.priority,true);
+  assert.deepEqual(enabled.spec.lanes,original.lanes);
+  assert.ok(enabled.steps.includes('开启任务优先级'));
+  assert.equal(planLocal('改成深色',enabled.spec).spec.priority,true);
+  const disabled=await plan('隐藏优先级',enabled.spec);
+  assert.equal(disabled.spec.priority,false);
+  assert.deepEqual(disabled.steps,['关闭任务优先级']);
+  assert.deepEqual(planLocal('再启用任务优先级',enabled.spec).spec,enabled.spec);
+  assert.deepEqual(planLocal('关闭优先级',disabled.spec).spec,disabled.spec);
+  assert.equal(planLocal('Create a kanban board with task priorities').spec.priority,true);
+  assert.equal(planLocal('做一个任务看板，标题改为「优先级」').spec.priority,undefined);
+  assert.throws(()=>normalizeSpec({...original,priority:'true'}),/开关/);
+  assert.throws(()=>planLocal('给看板添加优先级和负责人',original),/负责人/);
+});
+
 test('three starting schemas and independently owned defaults', () => {
   for (const [instruction, kind] of [
     ['建一个阅读书单', 'reading'], ['做个项目任务看板', 'board'], ['做一个费用台账', 'ledger'],

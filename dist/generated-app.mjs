@@ -20,6 +20,7 @@ function receiver(raw, workerSource, channel, checks, interaction, checkInteract
   const send=(event,extra={})=>parent.postMessage({channel,event,...extra},'*');
   const root=document.body.appendChild(document.createElement('div'));
   let worker, timer, failed=false, ready=false, checking=false;
+  let stagedState=null;
   const nodes=new Map(), ids=new WeakMap();
   const fail=reason=>{
     if(failed)return;failed=true;clearTimeout(timer);worker?.terminate();
@@ -132,7 +133,7 @@ function receiver(raw, workerSource, channel, checks, interaction, checkInteract
     checking=true;clearTimeout(timer);
     if(!visibleContent())throw new Error('页面缺少可见文字或交互控件。');
     for(let i=0;i<checks.length;i++){if(failed)return;await scenario(checks[i],i+1);}
-    if(interaction && !failed)await checkInteraction(root,interaction.kind,interaction.name);
+    if(interaction && !failed)await checkInteraction(root,interaction.kind,interaction.name,()=>stagedState);
     if(!failed){ready=true;send('ready');}
   }
   function apply(data){
@@ -146,7 +147,9 @@ function receiver(raw, workerSource, channel, checks, interaction, checkInteract
       if(!value || typeof value!=='object' || !value.storage || typeof value.storage!=='object' || Array.isArray(value.storage))return;
       const text=JSON.stringify(value);
       if(text.length>180000){fail('应用记录超过可保存容量。');return;}
-      if(!checks.length && !interaction)send('state',{value:JSON.parse(text)});return;
+      if(interaction)stagedState=JSON.parse(text);
+      else if(!checks.length)send('state',{value:JSON.parse(text)});
+      return;
     }
     if(op==='create'){
       if(!Number.isSafeInteger(ref)||ref>=0||nodes.has(ref)||nodes.size>12000)throw new Error('页面节点超过限制。');

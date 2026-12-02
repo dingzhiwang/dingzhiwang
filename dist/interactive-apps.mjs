@@ -1,6 +1,7 @@
 import {create2048Html} from './game-2048.mjs';
 import {renderTaskApp} from './task-app.mjs';
 import {parseTitle,findAccent} from './planner.mjs';
+import {readPriorityRequest,isRetryFeedback} from './task-priority.mjs';
 
 const gameRequest=/(?:\b2048\b|二零四八)/iu;
 const taskRequest=/(?:待办|待辦|todo\b|to-do\b|任务(?:清单|列表|应用|管理|工具|\s*app)|task\s*(?:list|app|manager|tracker)|(?:勾选|完成|删除).{0,6}任务)/iu;
@@ -9,7 +10,8 @@ export const repairRequest=/修(?:复|好|正)|重试|失败|重[新做写]|再�
 
 function namedComponent(text){
   if(gameRequest.test(text) && !/2048\s*(?:年|元|字节|字数|bytes?|MB|GB)/iu.test(text))return '2048';
-  if(taskRequest.test(text) && !boardRequest.test(text))return 'tasks';
+  if(!boardRequest.test(text) && (taskRequest.test(text) ||
+    (/(?:任务|tasks?\b)/iu.test(text) && readPriorityRequest(text)!==undefined)))return 'tasks';
   return null;
 }
 
@@ -20,7 +22,7 @@ export function componentForRequest(prompt,previous,history=[]){
   if(boardRequest.test(prompt))return null;
   if(previous?.component)return previous.component.kind;
   if(previous?.behavior)return previous.behavior;
-  if(!repairRequest.test(prompt))return null;
+  if(!repairRequest.test(prompt) && !isRetryFeedback(prompt) && readPriorityRequest(prompt)===undefined)return null;
   if(previous){
     // Old model projects have only a title and raw HTML. Look at their
     // heading too: a generic page title is common in 1.5B output.
@@ -28,7 +30,7 @@ export function componentForRequest(prompt,previous,history=[]){
     const fromPage=namedComponent(previous.title+' '+heading);
     if(fromPage)return fromPage;
   }
-  const last=history.filter(m=>m.role==='user' && !repairRequest.test(m.text)).at(-1);
+  const last=history.filter(m=>m.role==='user' && !repairRequest.test(m.text) && !isRetryFeedback(m.text)).at(-1);
   return last?namedComponent(last.text):null;
 }
 
@@ -56,10 +58,11 @@ function applyExplicitSettings(config,prompt){
   return config;
 }
 
-export async function buildInteractiveApp({kind,prompt,previous,mode,generate,report,signal}){
+export async function buildInteractiveApp({kind,prompt,previous,mode,generate,report,signal,priority=readPriorityRequest(prompt)}){
   const prior=previous?.component?.kind===kind?previous.component.config:
     (previous && componentForRequest('修复',previous)===kind?{title:previous.title}:{});
   let config=configFor(kind,{},prior);
+  if(kind==='tasks' && priority!==undefined)config.priority=priority;
   if(mode==='model'){
     let output;
     for(let attempt=0;attempt<2;attempt++){
@@ -73,7 +76,7 @@ export async function buildInteractiveApp({kind,prompt,previous,mode,generate,re
         break;
       }catch{if(attempt)throw new Error('模型配置格式有误，未创建版本。可以重试或在新项目中使用快速生成。');}
     }
-    if(output.freeform===true && !repairRequest.test(prompt))return null;
+    if(output.freeform===true)return null;
     config=configFor(kind,output,config);
   }
   applyExplicitSettings(config,prompt);

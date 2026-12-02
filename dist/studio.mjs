@@ -1,4 +1,4 @@
-import {plan, normalizeSpec} from './planner.mjs';
+import {plan, planLocal, normalizeSpec} from './planner.mjs';
 import {createWorkspace, prepareEntry} from './workspace-entry.mjs';
 import {planWithServer} from './model-client.mjs';
 import {compile, seedRecords} from './compiler.mjs';
@@ -9,6 +9,7 @@ import {compileGenerated,normalizeGeneratedHtml} from './generated-app.mjs';
 import {buildModelVersion,readAcceptanceCases} from './model-build.mjs';
 import {buildInteractiveApp,componentForRequest,repairRequest} from './interactive-apps.mjs';
 import {interactionFixtures} from './interaction-checks.mjs';
+import {isRetryFeedback,priorityForTurn,readPriorityRequest} from './task-priority.mjs';
 import {modelExample} from './model-example.mjs';
 import {revisionLaneKeys, visibleRows, storeRows, removedStageRows, countHiddenStages, migrateProjectStages} from './record-stages.mjs';
 
@@ -32,6 +33,7 @@ function normalize(spec) {
     const generated={kind:'generated',title:String(spec.title || '生成应用').slice(0,60),html:normalizeGeneratedHtml(spec.html)};
     if(['2048','tasks'].includes(spec.component?.kind))generated.component=spec.component;
     if(['2048','tasks'].includes(spec.behavior))generated.behavior=spec.behavior;
+    if(spec.behavior==='tasks' && typeof spec.priority==='boolean')generated.priority=spec.priority;
     return generated;
   }
   return spec.kind === 'custom' ? normalizeCustom(spec) : normalizeSpec(spec);
@@ -309,9 +311,9 @@ function verifyBuild(spec,records,signal,checks=[],interaction=null){
     catch(error){finish(error);}
   });
 }
-async function verifyInteractions(spec,kind,signal){
-  showProgress({text:kind==='2048'?'正在逐向验证棋盘、合并计分和重新开始…':'正在验证勾选、取消完成、删除和旧任务恢复…'});
-  const fixtures=interactionFixtures(kind);
+async function verifyInteractions(spec,kind,signal,priority){
+  showProgress({text:priority===true?'正在用高、中、低三档优先级新增和修改任务，并核对保存结果…':priority===false?'正在验证优先级控件已移除并检查既有任务…':kind==='2048'?'正在逐向验证棋盘、合并计分和重新开始…':'正在验证勾选、取消完成、删除和旧任务恢复…'});
+  const fixtures=kind==='board'?[{name:priority?'priority':'no-priority',records:[]}]:interactionFixtures(kind,{priority});
   await Promise.all(fixtures.map(({name,records})=>verifyBuild(spec,records,signal,[],{kind,name})));
 }
 async function submit(event){
@@ -325,11 +327,19 @@ async function submit(event){
   const previous=specOf(p);
   try {
     let result;
-    const mode=modeFor(p), kind=componentForRequest(text,previous,p.messages.slice(0,-1));
-    if(kind && (!previous?.behavior || repairRequest.test(text))){
+    const history=p.messages.slice(0,-1);
+    const targetPriority=priorityForTurn(text,history);
+    const inherited=targetPriority!==undefined && readPriorityRequest(text)===undefined;
+    const request=inherited?text+'\n上一轮要求'+(targetPriority?'新增':'移除')+'任务优先级。':text;
+    const mode=modeFor(p), kind=componentForRequest(request,previous,history);
+    const priority=kind==='tasks'?(targetPriority ?? previous?.component?.config?.priority ?? previous?.priority):undefined;
+    const boardPriority=targetPriority!==undefined && mode==='quick' &&
+      (previous?.kind==='board' || (!previous && /看板|kanban|task board/iu.test(text)));
+    if(kind && (!previous?.behavior || (repairRequest.test(text) && targetPriority===undefined))){
       buildTask=new AbortController();
-      const offlineRepair=!deviceModel.supported && previous?.kind==='generated' && repairRequest.test(text);
-      result=await buildInteractiveApp({kind,prompt:text,previous,mode:offlineRepair?'quick':mode,
+      const offlineRepair=!deviceModel.supported && previous?.kind==='generated' &&
+        (repairRequest.test(text) || isRetryFeedback(text) || (kind==='tasks' && targetPriority!==undefined));
+      result=await buildInteractiveApp({kind,prompt:request,priority,previous,mode:offlineRepair?'quick':mode,
         generate:browserCodeModel,report:showProgress,signal:buildTask.signal});
     }
     if(!result && mode==='model'){
@@ -338,23 +348,30 @@ async function submit(event){
       // If a request adds a feature outside the component, let the model edit
       // runnable source and hold the result to the same core behavior contract.
       const base=kind && !previous?.component && !previous?.behavior
-        ? (await buildInteractiveApp({kind,prompt:text,previous,mode:'quick'})).spec : previous;
-      result=await buildModelVersion({prompt:text,previous:base,records:previous?rowsFor(p):[],signal:buildTask.signal,
+        ? (await buildInteractiveApp({kind,prompt:request,priority,previous,mode:'quick'})).spec : previous;
+      result=await buildModelVersion({prompt:request,previous:base,records:previous?rowsFor(p):[],signal:buildTask.signal,
         generate:browserCodeModel,normalizeHtml:normalizeGeneratedHtml,engine:browserModelInfo.name,
         check:async(spec,rows,signal)=>{
           await verifyBuild(spec,rows,signal,checks);
-          if(kind)await verifyInteractions(spec,kind,signal);
+          if(kind)await verifyInteractions(spec,kind,signal,priority);
         },report:showProgress});
       if(checks.length)result.steps.push('已执行并通过 '+checks.length+' 组输入与输出验算');
       if(kind)result.spec.behavior=kind;
+      if(priority!==undefined)result.spec.priority=priority;
+    } else if(!result && boardPriority) {
+      buildTask=new AbortController();
+      result=planLocal(request,previous);
+      result.behavior='board';
     } else if(!result) {
       const explicitFields=/字段|\bfields?\b/iu.test(text);
       const fieldPlan=explicitFields ? parseCustom(text,previous) : null;
       result=fieldPlan || await planWithServer(text,previous) || parseCustom(text,previous) || await plan(text,previous?.kind==='custom'?null:previous);
     }
     const spec=normalize(result.spec);
-    const unchanged=previous && JSON.stringify(spec)===JSON.stringify(previous);
-    if(unchanged && !(result.behavior && repairRequest.test(text))) throw new Error('当前版本已满足这条指令，可以继续描述其他改动。');
+    const unchanged=previous && (spec.kind==='generated' && previous.kind==='generated' ?
+      spec.html===previous.html : JSON.stringify(spec)===JSON.stringify(previous));
+    if(unchanged && !(result.behavior && (targetPriority!==undefined || repairRequest.test(text) || isRetryFeedback(text))))
+      throw new Error('本次没有产生代码改动，未确认所请求的功能。');
     const priorVersion=p.versions.at(-1);
     const switchesComponent=previous?.component && spec.component && previous.component.kind!==spec.component.kind;
     const dataset=previous?.kind===spec.kind && !switchesComponent ? datasetOf(priorVersion) : uid();
@@ -363,12 +380,17 @@ async function submit(event){
     const nextRows=()=>result.promoteFrom ? promoteRecords(rowsFor(p),previous,spec) : rowsFor(p,version);
     if(!result.verified)await verifyBuild(spec,nextRows(),buildTask?.signal);
     if(result.behavior){
-      await verifyInteractions(spec,result.behavior,buildTask.signal);
-      result.steps.push(result.behavior==='2048'?'已在四个独立棋局实测方向键、合并计分与重开':'已实测新增、勾选、取消完成、删除及旧清单中的同名任务');
+      await verifyInteractions(spec,result.behavior,buildTask.signal,boardPriority?targetPriority:priority);
+      if(result.behavior!=='board')result.steps.push(result.behavior==='2048'?'已在四个独立棋局实测方向键、合并计分与重开':'已实测新增、勾选、取消完成、删除及旧清单中的同名任务');
     }
+    const checkedPriority=boardPriority?targetPriority:priority;
+    if(checkedPriority===true)result.steps.push('实测高、中、低优先级可在新增任务时选择、在已有任务上修改，且修改已写入任务记录');
+    if(checkedPriority===false)result.steps.push('实测新增及已有任务的优先级控件都已移除');
     if(p!==current()) throw new Error('项目已在其他标签页更新，请再次发送指令。');
     if(unchanged){
-      p.messages.push(agentMessage('当前版本已通过交互复验',result.steps,result.engine));
+      const feedback=targetPriority===true && checkedPriority===true?'沿用当前版本：已实测任务优先级的设置、修改与保存。':
+        targetPriority===false && checkedPriority===false?'沿用当前版本：已实测任务优先级已移除。':'本轮没有代码改动。以下是实际检查的操作。';
+      p.messages.push(agentMessage(feedback,result.steps,result.engine));
       await save();pane='preview';mobileChat(false);return;
     }
     p.rows[dataset] ??= storeRows(nextRows(),[],version.laneKeys);
