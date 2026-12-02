@@ -1,5 +1,6 @@
 import { runGeneratedWorker } from './generated-worker.mjs';
 import { runInteractionCheck } from './interaction-checks.mjs';
+import { readAppTitle } from './title-edit.mjs';
 
 const maxSource = 180000;
 export function normalizeGeneratedHtml(raw) {
@@ -143,6 +144,7 @@ function receiver(raw, workerSource, channel, checks, interaction, checkInteract
       validate().catch(err=>fail(err.message));return;
     }
     if(op==='error'){fail(data.message);return;}
+    if(op==='title'){document.title=String(value);send('title',{value:document.title});return;}
     if(op==='state'){
       if(!value || typeof value!=='object' || !value.storage || typeof value.storage!=='object' || Array.isArray(value.storage))return;
       const text=JSON.stringify(value);
@@ -203,7 +205,7 @@ function receiver(raw, workerSource, channel, checks, interaction, checkInteract
         worker.postMessage({op:'event',type,ref,event,value:typeof e.target.value==='string'?e.target.value:undefined,checked:typeof e.target.checked==='boolean'?e.target.checked:undefined});
       },true);
     }
-    worker.postMessage({op:'init',tree:tree(root),tags:[...tags],state});
+    worker.postMessage({op:'init',tree:tree(root),tags:[...tags],title:document.title,state});
     timer=setTimeout(()=>fail('应用脚本启动超时。'),4000);
   }
   window.addEventListener('message',e=>{
@@ -238,6 +240,7 @@ function wrapper(config) {
     if(e.source!==iframe.contentWindow||msg?.channel!==config.channel)return;
     if(msg.event==='boot')iframe.contentWindow.postMessage({channel:config.channel,event:'init',state},'*');
     else if(msg.event==='ready')report('looplane:ready');
+    else if(msg.event==='title'){document.title=msg.value;iframe.title=msg.value;}
     else if(msg.event==='error')report('looplane:error',{message:String(msg.message).slice(0,220)});
     else if(msg.event==='state'){
       const next=clean({id:'app-state',...msg.value});if(!next)return;
@@ -259,7 +262,7 @@ export function compileGenerated(raw,{embedded=true,projectId='standalone',recor
     return {inputs:test.inputs.map(String),expected:test.expected.map(String)};
   }):[];
   const channel=Array.from(crypto.getRandomValues(new Uint8Array(18)),n=>n.toString(16).padStart(2,'0')).join('');
-  const title=escape((/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1]||'生成的应用').trim().slice(0,90));
+  const title=escape(readAppTitle(html) || '生成的应用');
   const csp="default-src 'none'; script-src 'nonce-"+channel+"'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; font-src 'none'; worker-src blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'";
   const head='<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="'+csp+'"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title>';
   const test=embedded && interaction?interaction:null;

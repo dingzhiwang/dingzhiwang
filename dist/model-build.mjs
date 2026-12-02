@@ -63,13 +63,24 @@ export function readAcceptanceCases(prompt){
 
 // Keep model inference separate from execution. Publish only a version that passed the preview check.
 export async function buildModelVersion({prompt,previous,records,signal,generate,normalizeHtml,check,report,engine}) {
-  let candidate='', repairNote='';
+  let source=previous?.html || '', repairNote='';
   for(let attempt=0;attempt<2;attempt++){
     signal.throwIfAborted();
-    candidate=await generate({prompt,previousHtml:attempt?candidate:previous?.html || '',signal,onProgress:report,repairNote});
+    let candidate;
+    try {
+      candidate=await generate({prompt,previousHtml:source,signal,onProgress:report,repairNote});
+    }catch(error){
+      signal.throwIfAborted();
+      if(error?.code!=='INCOMPLETE_HTML')throw error;
+      if(attempt)throw new Error('模型修正后仍未输出完整 HTML。');
+      repairNote='Return a complete HTML document, including <!doctype html> and the closing </html>. Keep the existing page and implement the original request.';
+      report({phase:'repair',progress:null,text:'模型返回了不完整的网页，正在基于原需求和已有源码重试…'});
+      continue;
+    }
     signal.throwIfAborted();
     try {
       const html=normalizeHtml(candidate);
+      source=html;
       const scripts=[...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/giu)];
       if(scripts.some(([,attrs])=>/\bsrc\s*=/iu.test(attrs)) &&
         !scripts.some(([,attrs,body])=>!(/\bsrc\s*=/iu.test(attrs))&&body.trim())){

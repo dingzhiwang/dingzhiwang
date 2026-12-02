@@ -212,7 +212,10 @@ export function runGeneratedWorker(program) {
         clear:()=>persist(state.value,{}),key:index=>Object.keys(state.storage)[index]??null,get length(){return Object.keys(state.storage).length;}
       };
       storage=new Proxy(kv,{get:(o,k)=>k in o?o[k]:kv.getItem(k),set:(_,k,v)=>{kv.setItem(k,v);return true;},deleteProperty:(_,k)=>{kv.removeItem(k);return true;}});
+      let pageTitle=String(data.title??'');
       document={
+        get title(){return pageTitle;},
+        set title(value){pageTitle=String(value).slice(0,2000);tick('title',0,{value:pageTitle});},
         body:root,documentElement:root,readyState:'interactive',__ref:ref=>byRef.get(ref),
         __resolveAction:lookup=>{if(typeof lookup==='function')resolveAction=lookup;},
         getElementById:id=>[root,...walk(root)].find(n=>n.id===id)||null,

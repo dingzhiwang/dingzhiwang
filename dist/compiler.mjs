@@ -1,3 +1,4 @@
+import {limitAppTitle} from './title-edit.mjs';
 const kinds = {
   reading: { title: '周末书架', accent: '#315f50', lanes: ['想读', '在读', '读完'] },
   board: { title: '任务看板', accent: '#385699', lanes: ['待办', '进行中', '已完成'] },
@@ -71,7 +72,7 @@ function cleanSpec(input) {
   return {
     kind: input.kind,
     ...(input.kind==='board' && input.priority===true ? {priority:true} : {}),
-    title: typeof input.title === 'string' && input.title.trim() ? input.title.trim().slice(0, 90) : defaults.title,
+    title: limitAppTitle(input.title,defaults.title),
     accent: typeof input.accent === 'string' && /^#[\da-f]{6}$/i.test(input.accent) ? input.accent : defaults.accent,
     lanes: lanes.length >= 2 ? lanes : defaults.lanes,
     search: input.search !== false,
@@ -441,6 +442,10 @@ function mount(data, createCustomView, checkBoard) {
     dialog.append(form); dialog.showModal(); firstField.focus();
   }
   render();
+  if(data.expectedTitle!==undefined && (document.title!==data.expectedTitle || heroCopy.querySelector('h1').textContent!==data.expectedTitle)){
+    parent.postMessage({type:'looplane:error',projectId,message:'标题验收失败：页面名称或主标题与要求不一致。'},'*');
+    return;
+  }
   if(checkBoard){
     try {
       checkBoard(data.interaction,()=>{
@@ -514,7 +519,7 @@ export function compile(input, options = {}) {
 }
 
 // Both compilers produce the same standalone shell and sandbox callback protocol.
-export function renderDocument(spec, { embedded = false, projectId = 'standalone',boardCheck } = {}, input, normalize, customView = null, extraCSS = '') {
+export function renderDocument(spec, { embedded = false, projectId = 'standalone',boardCheck,interaction } = {}, input, normalize, customView = null, extraCSS = '') {
   const initial = normalize(input, spec);
   const snapshot = Array.from(JSON.stringify(initial)).reduce((sum, char) => Math.imul(sum ^ char.codePointAt(0), 16777619), 2166136261) >>> 0;
   const project = String(projectId).slice(0, 180);
@@ -525,7 +530,8 @@ export function renderDocument(spec, { embedded = false, projectId = 'standalone
   });
   const lightText = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2] < 0.179;
   const vars = ':root{--tone:' + spec.accent + ';--on-tone:' + (lightText ? '#fff' : '#101510') + ';--cols:' + (spec.lanes?.length || 1) + '}';
-  const config = encode({ spec, records: initial, embedded: Boolean(embedded), projectId: project, snapshot,interaction:boardCheck });
+  const expectedTitle=embedded && interaction?.kind==='title' ? interaction.name : undefined;
+  const config = encode({ spec, records: initial, embedded: Boolean(embedded), projectId: project, snapshot,interaction:boardCheck,expectedTitle });
   return `<!doctype html>
 <html lang="zh-CN" class="${spec.dark ? 'dark' : 'light'}"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'none'; img-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">

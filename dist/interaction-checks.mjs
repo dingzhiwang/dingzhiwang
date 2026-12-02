@@ -54,6 +54,18 @@ export async function runInteractionCheck(root, kind, name, readState) {
       verify();
     });
   }
+  if(kind==='title'){
+    const exact=node=>visible(node) && node.textContent.trim()===name;
+    const headings=all('h1,h2,h3,[role="heading"],[id]').filter(visible);
+    const primary=headings.find(node=>node.matches('h1,[role="heading"][aria-level="1"]')) ??
+      headings.find(node=>/^(?:(?:app|game|page|main)[-_]?)?title$/iu.test(node.id)) ??
+      headings.find(node=>node.matches('h2,h3,[role="heading"]'));
+    const matches=node=>exact(node) || Array.from(node.childNodes).some(child=>
+      child.nodeType===3 ? visible(node) && child.textContent.trim()===name : child.nodeType===1 && exact(child));
+    if(root.ownerDocument.title!==name || !primary || !matches(primary))
+      throw new Error('标题验收失败：预览中的页面名称或可见主标题与要求不一致。');
+    return;
+  }
   if(kind==='2048'){
     const retained={
       left:[0,1,4,5],right:[2,3,6,7],up:[0,1,4,5],down:[8,9,12,13]

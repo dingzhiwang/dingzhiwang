@@ -1,3 +1,4 @@
+import {limitAppTitle} from './title-edit.mjs';
 // Shared by the generator, tests, and the standalone game. Keep this factory
 // self-contained so exported HTML can use the identical rules without imports.
 function rules2048() {
@@ -190,7 +191,7 @@ function escape(value) {
 }
 
 export function create2048Html({ title, accent, theme, instructions } = {}) {
-  const heading = escape(text(title, '2048', 46));
+  const heading = escape(limitAppTitle(title,'2048'));
   const note = escape(text(instructions,'用方向键或下方按钮移动方块，相同数字碰撞后合并。',150));
   const color = typeof accent === 'string' && /^#[0-9a-f]{6}$/i.test(accent) ? accent : '#b95a31';
   const colors = theme === 'dark'

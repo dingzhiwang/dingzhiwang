@@ -6,7 +6,7 @@ const load = () => import('../dist/browser-model.mjs?test=' + ++nextModule);
 
 function replaceGlobal(t, name, value) {
   const old = Object.getOwnPropertyDescriptor(globalThis,name);
-  Object.defineProperty(globalThis,name,{value,configurable:true});
+  Object.defineProperty(globalThis,name,{value,configurable:true,writable:true});
   t.after(() => old ? Object.defineProperty(globalThis,name,old) : Reflect.deleteProperty(globalThis,name));
 }
 function support(t, Worker, features=['shader-f16']) {
@@ -102,4 +102,56 @@ test('abort before start, oversized context and worker failures produce actionab
   });
   await assert.rejects(browserCodeModel({prompt:'x'}),/模型文件/);
   assert.equal(count,1);
+});
+
+test('the Worker flags an actual truncated stream, keeps the loaded model, and sends the repair the original request and source',async t=>{
+  const {register}=await import('node:module');
+  const {buildModelVersion}=await import('../dist/model-build.mjs');
+  const {browserCodeModel,browserModelInfo}=await load();
+  const previous='<html><button>原有按钮</button></html>';
+  const complete='<!doctype html><html><h1>保留按钮</h1><button>原有按钮</button></html>';
+  const fixture={outputs:['<!doctype html><html><p>未完成',complete],loads:0};
+  replaceGlobal(t,'__looplaneStreamTest',fixture);
+
+  // Only the external inference library is substituted. Both sides of the
+  // actual Worker message protocol parse the streamed output in this test.
+  const dataModule=source=>'data:text/javascript;charset=utf-8,'+encodeURIComponent(source);
+  const fakeLibrary=dataModule(`
+    export const prebuiltAppConfig={};
+    export class MLCEngine {
+      async reload(){globalThis.__looplaneStreamTest.loads++;}
+      interruptGenerate(){}
+      chat={completions:{create:async function*(){
+        yield {choices:[{delta:{content:globalThis.__looplaneStreamTest.outputs.shift()}}]};
+      }}};
+    }
+  `);
+  register(dataModule('export function resolve(id,context,next){if(id==='+JSON.stringify(browserModelInfo.runtimeURL)+')return {url:'+JSON.stringify(fakeLibrary)+',shortCircuit:true};return next(id,context);}'),import.meta.url);
+  replaceGlobal(t,'DedicatedWorkerGlobalScope',class {static [Symbol.hasInstance](value){return value===globalThis;}});
+  replaceGlobal(t,'onmessage',null);
+  let instance,workers=0,terminated=0;
+  const outbound=[],fromWorker=[];
+  replaceGlobal(t,'postMessage',data=>{fromWorker.push(data);instance.onmessage({data});});
+  await load();
+  const runWorker=globalThis.onmessage;
+  support(t,class {
+    constructor(){instance=this;workers++;}
+    postMessage(data){outbound.push(data);queueMicrotask(()=>runWorker({data}));}
+    terminate(){terminated++;}
+  });
+  const prompt='保留原有按钮，显示新的主标题';
+  const result=await buildModelVersion({prompt,previous:{html:previous},signal:new AbortController().signal,
+    records:[],generate:browserCodeModel,normalizeHtml:value=>value,check:async()=>{},report:()=>{},engine:'controlled'});
+  assert.deepEqual(fromWorker.filter(data=>data.type==='error').map(data=>data.code),['INCOMPLETE_HTML']);
+  assert.equal(outbound.length,2);
+  for(const request of outbound){
+    assert.ok(request.messages.some(msg=>msg.role==='assistant'&&msg.content===previous));
+    assert.ok(request.messages.at(-1).content.includes(prompt));
+    assert.ok(!request.messages.some(msg=>msg.content.includes('未完成')));
+  }
+  assert.match(outbound[1].messages.at(-1).content,/complete HTML document/i);
+  assert.equal(result.spec.html,complete);
+  assert.equal(fixture.loads,1);
+  assert.equal(workers,1);
+  assert.equal(terminated,0);
 });

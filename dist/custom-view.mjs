@@ -1,3 +1,4 @@
+import {limitAppTitle} from './title-edit.mjs';
 import { renderDocument } from './compiler.mjs';
 
 const pattern = /^f_[0-9a-z_]{1,150}$/;
@@ -17,7 +18,7 @@ function normalizeSpec(input) {
   if (new Set(fields.map(field => field.key)).size !== fields.length) throw new Error('字段键重复。');
   return {
     kind: 'custom', fields,
-    title: typeof input.title === 'string' && input.title.trim() ? input.title.trim().slice(0, 60) : '我的档案',
+    title: limitAppTitle(input.title,'我的档案'),
     accent: typeof input.accent === 'string' && /^#[\da-f]{6}$/i.test(input.accent) ? input.accent : '#315f50',
     search: input.search !== false, stats: input.stats !== false, dark: input.dark === true
   };

@@ -68,7 +68,9 @@ function readHtml(output) {
   const start = text.search(/<!doctype\s+html\b|<html\b/iu);
   const close = /<\/html\s*>/iu.exec(text);
   if (start < 0 || !close || close.index <= start) {
-    throw new Error('模型未输出完整 HTML。请简化本轮功能描述后重试。');
+    const error=new Error('模型未输出完整 HTML。输出需要包含完整的起止标签。');
+    error.code='INCOMPLETE_HTML';
+    throw error;
   }
   return text.slice(start, close.index + close[0].length);
 }
@@ -111,7 +113,11 @@ export async function browserCodeModel({prompt, previousHtml, signal, onProgress
       instance.onmessage = ({data}) => {
         if (data.type === 'progress') onProgress(data.value);
         else if (data.type === 'result') { cleanup(); resolve(data.html); }
-        else if (data.type === 'error') stop(new Error(data.message));
+        else if (data.type === 'error') {
+          const error=new Error(data.message);
+          if(data.code==='INCOMPLETE_HTML'){error.code=data.code;cleanup();reject(error);}
+          else stop(error);
+        }
       };
       try {instance.postMessage({type:'generate',messages,format:component?'component':'html'});} catch (error) {stop(error);}
     });
@@ -173,7 +179,8 @@ if (typeof DedicatedWorkerGlobalScope !== 'undefined' && globalThis instanceof D
     try { postMessage({type:'result',html:await runInference(data.messages,data.format)}); }
     catch (error) {
       const detail = String(error?.message || error || '').slice(0,240);
-      postMessage({type:'error',message:'本机模型未完成生成。请检查模型下载网络、可用 GPU 内存及输入长度。' + (detail ? ' ' + detail : '')});
+      if(error?.code==='INCOMPLETE_HTML')postMessage({type:'error',code:error.code,message:detail});
+      else postMessage({type:'error',message:'本机模型未完成生成。请检查模型下载网络、可用 GPU 内存及输入长度。' + (detail ? ' ' + detail : '')});
     }
   };
 }

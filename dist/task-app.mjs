@@ -1,3 +1,4 @@
+import {limitAppTitle} from './title-edit.mjs';
 // The same state adapter runs in the generated Worker, a standalone file and unit tests.
 export function createTaskStore(storage, appState, initialTasks = []) {
   const metadataKey = 'looplane.task-list.v1';
@@ -236,7 +237,7 @@ const plain=(value,fallback,limit=120)=>typeof value==='string' && value.trim() 
 
 export function renderTaskApp(config={}) {
   config=config && typeof config==='object'?config:{};
-  const title=plain(config.title,'待办任务清单',60);
+  const title=limitAppTitle(config.title,'待办任务清单');
   const accent=/^#[a-f\d]{6}$/i.test(config.accent)?config.accent:'#315f50';
   const [red,green,blue]=accent.slice(1).match(/../g).map(pair=>{
     const channel=parseInt(pair,16)/255;

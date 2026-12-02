@@ -64,3 +64,52 @@ test('显式验算优先，相同输入不重复，最多取三组', async()=>{
   ]);
   assert.throws(()=>readAcceptanceCases('验算：1→2；验算：2→3；验算：3→4；验算：4→5'),/最多/);
 });
+
+const incomplete=()=>Object.assign(new Error('模型未输出完整 HTML。'),{code:'INCOMPLETE_HTML'});
+
+test('a truncated revision retries once with the exact request and last working source, then verifies only the complete candidate',async()=>{
+  const prompt='保留我的计时器，把结束提示改为「休息」';
+  const previous=Object.freeze({title:'此前的计时器',html:'<html><button>开始计时</button></html>'});
+  const records=Object.freeze([Object.freeze({id:'app-state',value:12})]);
+  const calls=[],phases=[],checked=[];
+  const result=await buildModelVersion({...baseline,prompt,previous,records,
+    generate:async request=>{calls.push(request);if(calls.length===1)throw incomplete();return html;},
+    check:async(spec,received)=>{checked.push(spec.html);assert.equal(received,records);},
+    report:progress=>phases.push(progress.phase)});
+  assert.deepEqual(calls.map(req=>req.prompt),[prompt,prompt]);
+  assert.deepEqual(calls.map(req=>req.previousHtml),[previous.html,previous.html]);
+  assert.equal(calls[0].repairNote,'');
+  assert.match(calls[1].repairNote,/complete HTML[\s\S]*original request/i);
+  assert.deepEqual(phases,['repair','verify']);
+  assert.deepEqual(checked,[html]);
+  assert.equal(result.spec.html,html);
+  assert.equal(result.verified,true);
+});
+
+test('two incomplete responses reject without a publishable version or record changes',async()=>{
+  const previous={title:'原应用',html:'<html>原版本</html>'};
+  const records=[{id:'app-state',value:{items:['已有记录']}}];
+  const source=structuredClone({previous,records});
+  let calls=0,checks=0;
+  await assert.rejects(buildModelVersion({...baseline,previous,records,
+    generate:async req=>{calls++;assert.equal(req.previousHtml,previous.html);throw incomplete();},
+    check:async()=>{checks++;}}),/修正后仍未输出完整 HTML/);
+  assert.equal(calls,2);
+  assert.equal(checks,0);
+  assert.deepEqual({previous,records},source);
+});
+
+test('GPU, network and cancellation failures never enter the incomplete-output repair loop',async()=>{
+  for(const cause of [new Error('GPU device lost'),new TypeError('Failed to fetch model weights'),new DOMException('cancelled','AbortError')]){
+    let attempts=0;const phases=[];
+    await assert.rejects(buildModelVersion({...baseline,generate:async()=>{attempts++;throw cause;},
+      report:status=>phases.push(status.phase)}),error=>error===cause);
+    assert.equal(attempts,1,cause.message);
+    assert.deepEqual(phases,[]);
+  }
+  const controller=new AbortController();
+  let calls=0;
+  await assert.rejects(buildModelVersion({...baseline,signal:controller.signal,
+    generate:async()=>{calls++;controller.abort();throw incomplete();}}),{name:'AbortError'});
+  assert.equal(calls,1);
+});

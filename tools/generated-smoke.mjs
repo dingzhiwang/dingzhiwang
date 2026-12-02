@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { compileGenerated } from '../dist/generated-app.mjs';
+import { renameAppTitle } from '../dist/title-edit.mjs';
 
 const directory=await mkdtemp(join(tmpdir(),'looplane-generated-'));
 const calculator='<title>差旅计算器</title><style>output{color:#315f50}</style><h1>差旅计算器</h1><input id="n" type="number" value="3"><button id="apply">计算</button><output id="amount"></output><script>const n=document.getElementById("n"),out=document.querySelector("#amount");out.textContent=window.appState.load(0);document.querySelector("#apply").addEventListener("click",()=>{const result=Number(n.value)*2;out.textContent=result;appState.save(result);localStorage.setItem("last",result);});</script>';
@@ -18,8 +19,8 @@ try {
   const page=await context.newPage();page.setDefaultTimeout(6500);
   const file=async(name,html)=>{const path=join(directory,name+'.html');await writeFile(path,html);return pathToFileURL(path).href;};
   let serial=0;
-  async function mount(raw,records=[],hide=false,checks=[]){
-    const compiled=compileGenerated(raw,{projectId:'acceptance',records,checks});
+  async function mount(raw,records=[],hide=false,checks=[],interaction){
+    const compiled=compileGenerated(raw,{projectId:'acceptance',records,checks,interaction});
     const encoded=JSON.stringify(compiled).replaceAll('<','\\u003c');
     const host=await file('case-'+(++serial),'<meta charset="utf-8"><iframe id="stage" sandbox="allow-scripts" '+(hide?'hidden':'')+'></iframe><script>window.reports=[];window.addEventListener("message",e=>{if(e.source===document.querySelector("#stage").contentWindow)window.reports.push(e.data);});document.querySelector("#stage").srcdoc='+encoded+';</script>');
     await page.goto(host);
@@ -52,6 +53,30 @@ try {
   await clock.view.getByRole('button',{name:'开始'}).click();
   await clock.view.locator('#seconds').filter({hasText:'2'}).waitFor();
   console.log('PASS 动态插入按钮、同步绑定监听、计时器更新可见内容');
+
+  const title='周末 A & B';
+  const before='<title>旧名称</title><h1><span aria-hidden="true">✦</span><strong>旧名称</strong><button>帮助</button></h1>';
+  const overwrite='function renderHeading(el){el.textContent="启动后重写的名称";}renderHeading(document.querySelector("h1"));';
+  const overwriteTab='function renderTab(doc){doc.title="启动后重写的标签页";}renderTab(document);';
+  const titleCases=[
+    {label:'含操作按钮的嵌套主标题',html:before,expected:'looplane:ready'},
+    {label:'启动脚本覆盖主标题',html:before+'<script>'+overwrite+'</script>',expected:'looplane:error'},
+    {label:'启动脚本覆盖标签页标题',html:before+'<script>'+overwriteTab+'</script>',expected:'looplane:error'},
+    {label:'同名二级标题不能掩盖错误的主标题',html:before+'<section><h2>周末 A &amp; B</h2></section><script>'+overwrite+'</script>',expected:'looplane:error'}
+  ];
+  for(const {label,html,expected} of titleCases){
+    const named=renameAppTitle({kind:'generated',title:'旧名称',html},title);
+    const result=await mount(named.html,[],true,[],{kind:'title',name:title});
+    assert.equal(result.report.type,expected,label);
+    if(expected==='looplane:error'){
+      assert.match(result.report.message,/标题验收失败/,label);
+      assert.equal(await page.evaluate(()=>reports.some(e=>e.type==='looplane:ready'||e.type==='looplane:records')),false,label);
+    }else{
+      assert.equal(await result.view.locator('h1 strong').textContent(),title);
+      assert.equal(await result.view.getByRole('button',{name:'帮助'}).count(),1);
+    }
+  }
+  console.log('PASS 嵌套主标题保留按钮，启动覆写标题、标签页或二级标题掩盖错误均被拒收');
 
   const cases=[
     {inputs:['90','20','3'],expected:['36.00','108.00']},

@@ -32,7 +32,7 @@ function readFields(words) {
 }
 
 export function normalizeCustom(input) {
-  if (!input || input.kind !== 'custom' || typeof input.title !== 'string' || !input.title.trim() || input.title.length > 60) throw new Error('请提供简短的应用名称。');
+  if (!input || input.kind !== 'custom' || typeof input.title !== 'string' || !input.title.trim() || [...input.title.trim()].length > 60) throw new Error('请提供简短的应用名称。');
   if (!Array.isArray(input.fields) || input.fields.length < 1 || input.fields.length > 8) throw new Error('每个应用支持 1 到 8 个字段。');
   const fields = input.fields.map(f => {
     if (!f || !labelRule.test(f.label) || !/^f_[\da-z_]{1,150}$/u.test(f.key) || !types.has(f.type)) throw new Error('字段描述无效。');

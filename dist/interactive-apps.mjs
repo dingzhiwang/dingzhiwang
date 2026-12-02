@@ -1,3 +1,4 @@
+import {limitAppTitle} from './title-edit.mjs';
 import {create2048Html} from './game-2048.mjs';
 import {renderTaskApp} from './task-app.mjs';
 import {parseTitle,findAccent} from './planner.mjs';
@@ -39,7 +40,7 @@ function configFor(kind,source,prior={}){
   const out={...prior};
   const fields=kind==='2048'?['title','instructions']:['title','placeholder','addLabel','emptyText'];
   for(const key of fields)if(typeof source[key]==='string' && source[key].trim())
-    out[key]=source[key].trim().slice(0,key==='title'?60:160);
+    out[key]=key==='title'?limitAppTitle(source[key]):source[key].trim().slice(0,160);
   if(/^#[a-f\d]{6}$/iu.test(source.accent))out.accent=source.accent;
   if(['light','dark'].includes(source.theme))out.theme=source.theme;
   if(kind==='tasks' && Array.isArray(source.initialTasks))

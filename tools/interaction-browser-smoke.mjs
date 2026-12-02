@@ -50,8 +50,13 @@ async function generate(key,expected){
  row.chat=(await page.locator('#messages').innerText()).slice(-1550);
  row.engine=await page.locator('#engine').innerText();
  assert.equal(row.versions,expected,'New version missing. '+row.chat);
- assert.match(row.engine,/Qwen2.5-Coder 1.5B/u);
- assert.ok(row.progress.some(line=>/已生成\s*\d+\s*个字符/u.test(line)),'No streamed model output was observed');
+ if(key==='revise'){
+   assert.match(row.engine,/本地标题编辑/u);
+   assert.ok(row.progress.every(line=>!/模型正在|已生成\s*\d+\s*个字符/u.test(line)),'A title-only edit invoked inference');
+ }else{
+   assert.match(row.engine,/Qwen2.5-Coder 1.5B/u);
+   assert.ok(row.progress.some(line=>/已生成\s*\d+\s*个字符/u.test(line)),'No streamed model output was observed');
+ }
  await page.locator('#code-tab').click();
  const source=await page.locator('#source').innerText();row.sourceLength=source.length;
  await writeFile(join(dir,key+'-source.html'),source);

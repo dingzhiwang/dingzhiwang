@@ -10,6 +10,8 @@ import {buildModelVersion,readAcceptanceCases} from './model-build.mjs';
 import {buildInteractiveApp,componentForRequest,repairRequest} from './interactive-apps.mjs';
 import {interactionFixtures} from './interaction-checks.mjs';
 import {isRetryFeedback,priorityForTurn,readPriorityRequest} from './task-priority.mjs';
+import {renameAppTitle} from './title-edit.mjs';
+import {titleIntentForTurn,suggestAppTitle,lastReportedTitle} from './title-intent.mjs';
 import {modelExample} from './model-example.mjs';
 import {revisionLaneKeys, visibleRows, storeRows, removedStageRows, countHiddenStages, migrateProjectStages} from './record-stages.mjs';
 
@@ -30,7 +32,7 @@ const userMessage = text => ({role:'user',text});
 const agentMessage = (text,steps=[],meta='') => ({role:'assistant',text,steps,meta});
 function normalize(spec) {
   if(spec.kind==='generated') {
-    const generated={kind:'generated',title:String(spec.title || '生成应用').slice(0,60),html:normalizeGeneratedHtml(spec.html)};
+    const generated={kind:'generated',title:[...String(spec.title || '生成应用')].slice(0,60).join(''),html:normalizeGeneratedHtml(spec.html)};
     if(['2048','tasks'].includes(spec.component?.kind))generated.component=spec.component;
     if(['2048','tasks'].includes(spec.behavior))generated.behavior=spec.behavior;
     if(spec.behavior==='tasks' && typeof spec.priority==='boolean')generated.priority=spec.priority;
@@ -328,14 +330,43 @@ async function submit(event){
   try {
     let result;
     const history=p.messages.slice(0,-1);
-    const targetPriority=priorityForTurn(text,history);
-    const inherited=targetPriority!==undefined && readPriorityRequest(text)===undefined;
-    const request=inherited?text+'\n上一轮要求'+(targetPriority?'新增':'移除')+'任务优先级。':text;
-    const mode=modeFor(p), kind=componentForRequest(request,previous,history);
+    let titleIntent=previous && titleIntentForTurn(text,history), titleAlreadyVisible=false;
+    if(previous && !titleIntent){
+      const priorTitle=lastReportedTitle(text,history);
+      if(priorTitle){
+        titleIntent={title:priorTitle,only:true,rest:'',request:text,inherited:true};
+        if(previous.title===priorTitle){
+          buildTask=new AbortController();
+          try{
+            await verifyBuild(previous,rowsFor(p),buildTask.signal,[],{kind:'title',name:priorTitle});
+            titleAlreadyVisible=true;
+          }catch(error){
+            if(buildTask.signal.aborted || !String(error?.message).includes('标题验收失败'))throw error;
+          }
+        }
+      }
+    }
+    const titleOnly=titleIntent?.only;
+    if(titleIntent?.message)throw new Error(titleIntent.message);
+    const expectedTitle=titleIntent?.title || (titleIntent?.auto?suggestAppTitle(previous):undefined);
+    const instruction=titleIntent?.auto && !titleOnly?titleIntent.rest+'，标题改为「'+expectedTitle+'」':
+      titleIntent?.inherited?titleIntent.request:text;
+    const featureText=titleIntent?titleIntent.rest:instruction;
+    const targetPriority=titleOnly?undefined:priorityForTurn(featureText,history);
+    const inherited=targetPriority!==undefined && readPriorityRequest(featureText)===undefined;
+    const request=inherited?instruction+'\n上一轮要求'+(targetPriority?'新增':'移除')+'任务优先级。':instruction;
+    const mode=modeFor(p), kind=titleOnly ? previous.component?.kind || previous.behavior :
+      componentForRequest(titleIntent?featureText:request,previous,history);
     const priority=kind==='tasks'?(targetPriority ?? previous?.component?.config?.priority ?? previous?.priority):undefined;
     const boardPriority=targetPriority!==undefined && mode==='quick' &&
       (previous?.kind==='board' || (!previous && /看板|kanban|task board/iu.test(text)));
-    if(kind && (!previous?.behavior || (repairRequest.test(text) && targetPriority===undefined))){
+    if(titleOnly){
+      buildTask=new AbortController();
+      showProgress({text:'正在修改当前版本的标题并核对预览…'});
+      result={spec:titleAlreadyVisible?previous:renameAppTitle(previous,expectedTitle),engine:'本地标题编辑',
+        steps:[titleIntent.auto?'已根据应用内容取名为「'+expectedTitle+'」':'已将标题设为「'+expectedTitle+'」'],
+        behavior:previous.component?.kind || previous.behavior};
+    }else if(kind && (!previous?.behavior || (repairRequest.test(request) && targetPriority===undefined))){
       buildTask=new AbortController();
       const offlineRepair=!deviceModel.supported && previous?.kind==='generated' &&
         (repairRequest.test(text) || isRetryFeedback(text) || (kind==='tasks' && targetPriority!==undefined));
@@ -344,7 +375,7 @@ async function submit(event){
     }
     if(!result && mode==='model'){
       buildTask=new AbortController();
-      const checks=readAcceptanceCases(text);
+      const checks=readAcceptanceCases(request);
       // If a request adds a feature outside the component, let the model edit
       // runnable source and hold the result to the same core behavior contract.
       const base=kind && !previous?.component && !previous?.behavior
@@ -363,14 +394,14 @@ async function submit(event){
       result=planLocal(request,previous);
       result.behavior='board';
     } else if(!result) {
-      const explicitFields=/字段|\bfields?\b/iu.test(text);
-      const fieldPlan=explicitFields ? parseCustom(text,previous) : null;
-      result=fieldPlan || await planWithServer(text,previous) || parseCustom(text,previous) || await plan(text,previous?.kind==='custom'?null:previous);
+      const explicitFields=/字段|\bfields?\b/iu.test(request);
+      const fieldPlan=explicitFields ? parseCustom(request,previous) : null;
+      result=fieldPlan || await planWithServer(request,previous) || parseCustom(request,previous) || await plan(request,previous?.kind==='custom'?null:previous);
     }
     const spec=normalize(result.spec);
     const unchanged=previous && (spec.kind==='generated' && previous.kind==='generated' ?
       spec.html===previous.html : JSON.stringify(spec)===JSON.stringify(previous));
-    if(unchanged && !(result.behavior && (targetPriority!==undefined || repairRequest.test(text) || isRetryFeedback(text))))
+    if(unchanged && !titleOnly && !(result.behavior && (targetPriority!==undefined || repairRequest.test(text) || isRetryFeedback(text))))
       throw new Error('本次没有产生代码改动，未确认所请求的功能。');
     const priorVersion=p.versions.at(-1);
     const switchesComponent=previous?.component && spec.component && previous.component.kind!==spec.component.kind;
@@ -378,7 +409,11 @@ async function submit(event){
     const version={spec,dataset,label:text.length>22?text.slice(0,22)+'…':text,engine:result.engine};
     if(Array.isArray(spec.lanes)) version.laneKeys=revisionLaneKeys(spec.lanes,previous?.kind===spec.kind ? priorVersion : null,uid);
     const nextRows=()=>result.promoteFrom ? promoteRecords(rowsFor(p),previous,spec) : rowsFor(p,version);
-    if(!result.verified)await verifyBuild(spec,nextRows(),buildTask?.signal);
+    if(expectedTitle){
+      if(spec.title!==expectedTitle)throw new Error('标题验收失败：项目名称与要求不一致。');
+      if(!titleAlreadyVisible)await verifyBuild(spec,nextRows(),buildTask?.signal,[],{kind:'title',name:expectedTitle});
+      result.steps.push('已在运行中的预览核对页面名称和可见标题');
+    }else if(!result.verified)await verifyBuild(spec,nextRows(),buildTask?.signal);
     if(result.behavior){
       await verifyInteractions(spec,result.behavior,buildTask.signal,boardPriority?targetPriority:priority);
       if(result.behavior!=='board')result.steps.push(result.behavior==='2048'?'已在四个独立棋局实测方向键、合并计分与重开':'已实测新增、勾选、取消完成、删除及旧清单中的同名任务');
@@ -388,9 +423,12 @@ async function submit(event){
     if(checkedPriority===false)result.steps.push('实测新增及已有任务的优先级控件都已移除');
     if(p!==current()) throw new Error('项目已在其他标签页更新，请再次发送指令。');
     if(unchanged){
-      const feedback=targetPriority===true && checkedPriority===true?'沿用当前版本：已实测任务优先级的设置、修改与保存。':
+      const feedback=titleOnly?'当前标题已经是「'+expectedTitle+'」，已在预览核对。':
+        targetPriority===true && checkedPriority===true?'沿用当前版本：已实测任务优先级的设置、修改与保存。':
         targetPriority===false && checkedPriority===false?'沿用当前版本：已实测任务优先级已移除。':'本轮没有代码改动。以下是实际检查的操作。';
-      p.messages.push(agentMessage(feedback,result.steps,result.engine));
+      const message=agentMessage(feedback,result.steps,result.engine);
+      if(titleOnly)message.editedTitle=expectedTitle;
+      p.messages.push(message);
       await save();pane='preview';mobileChat(false);return;
     }
     p.rows[dataset] ??= storeRows(nextRows(),[],version.laneKeys);
@@ -398,7 +436,9 @@ async function submit(event){
     const hidden=countHiddenStages(p.rows[dataset],version.laneKeys);
     const steps=result.verified?[...result.steps]:[...result.steps,'已在隔离预览中运行验证'];
     if(hidden) steps.push(hidden+' 条记录的原分组已隐藏，暂显示在最后一组。恢复旧版可找回原分组。');
-    p.messages.push(agentMessage('已生成 '+spec.title,steps,'版本 '+p.versions.length+' · '+result.engine));
+    const message=agentMessage('已生成 '+spec.title,steps,'版本 '+p.versions.length+' · '+result.engine);
+    if(titleOnly)message.editedTitle=expectedTitle;
+    p.messages.push(message);
     if(await save() && p===current()){pane='preview';mobileChat(false);}
   } catch(err) {
     if(p===current()){
